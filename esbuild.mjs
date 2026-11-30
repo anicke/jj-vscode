@@ -4,6 +4,17 @@ import { readdirSync } from 'node:fs';
 const watch = process.argv.includes('--watch');
 const production = process.argv.includes('--production');
 const test = process.argv.includes('--test');
+const integration = process.argv.includes('--integration');
+
+const common = { bundle: true, platform: 'node', format: 'cjs', target: 'node20', sourcemap: true };
+
+/** @type {esbuild.BuildOptions[]} */
+const integrationOptions = [
+	// Launcher: plain Node, starts VS Code.
+	{ ...common, entryPoints: ['src/test/integration/runTest.ts'], outfile: 'dist-test/runTest.js', external: ['@vscode/test-electron'] },
+	// Suite: runs inside the extension host next to dist/main.js.
+	{ ...common, entryPoints: ['src/test/integration/suite.ts'], outfile: 'dist-test/integration-suite.js', external: ['vscode'] },
+];
 
 /** @type {esbuild.BuildOptions} */
 const options = test
@@ -29,7 +40,9 @@ const options = test
 		minify: production,
 	};
 
-if (watch) {
+if (integration) {
+	await Promise.all([esbuild.build(options), ...integrationOptions.map(o => esbuild.build(o))]);
+} else if (watch) {
 	const ctx = await esbuild.context(options);
 	await ctx.watch();
 	console.log('[esbuild] watching…');

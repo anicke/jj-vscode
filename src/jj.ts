@@ -44,6 +44,25 @@ export interface JjCommit {
 	empty: boolean;
 	immutable: boolean;
 	bookmarks: string[];
+	currentWorkingCopy: boolean;
+	divergent: boolean;
+	root: boolean;
+}
+
+/** How to refer to a commit in a command: its change id, unless that is ambiguous. */
+export function ref(commit: Pick<JjCommit, 'changeId' | 'commitId' | 'divergent'>): string {
+	return commit.divergent ? commit.commitId : commit.changeId;
+}
+
+/** What `jj rebase` moves: -r (just these), -s (these and descendants), -b (whole branch). */
+export type RebaseMode = 'revision' | 'source' | 'branch';
+/** Where it goes: -o (onto), -A (insert after), -B (insert before). */
+export type RebasePlacement = 'onto' | 'after' | 'before';
+
+export function rebaseArgs(mode: RebaseMode, sources: string[], placement: RebasePlacement, targets: string[]): string[] {
+	const modeFlag = { revision: '-r', source: '-s', branch: '-b' }[mode];
+	const placeFlag = { onto: '-o', after: '-A', before: '-B' }[placement];
+	return ['rebase', ...sources.flatMap(s => [modeFlag, rev(s)]), ...targets.flatMap(t => [placeFlag, rev(t)])];
 }
 
 export type JjFileStatus = 'modified' | 'added' | 'removed' | 'copied' | 'renamed';
@@ -77,6 +96,9 @@ const COMMIT_TEMPLATE = [
 	'json(self.empty())',
 	'json(self.immutable())',
 	'json(self.local_bookmarks().map(|b| b.name()))',
+	'json(self.current_working_copy())',
+	'json(self.divergent())',
+	'json(self.root())',
 ].join(' ++ "\\t" ++ ') + ' ++ "\\n"';
 
 const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + [
@@ -94,14 +116,14 @@ function lines(stdout: string): string[] {
 
 export function parseCommits(stdout: string): JjCommit[] {
 	return lines(stdout).map(line => {
-		const [self, conflict, empty, immutable, bookmarks] = line.split('\t').map(v => JSON.parse(v));
+		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root] = line.split('\t').map(v => JSON.parse(v));
 		return {
 			commitId: self.commit_id,
 			changeId: self.change_id,
 			parents: self.parents,
 			description: self.description,
 			author: self.author,
-			conflict, empty, immutable, bookmarks,
+			conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root,
 		};
 	});
 }
@@ -255,6 +277,12 @@ export class JjRepository {
 		return parseCommits(await this.exec(['log', '--no-graph', '-r', revset, '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
 	}
 
+	/** `revset` undefined = the user's `revsets.log` (what plain `jj log` shows). */
+	async getLog(revset: string | undefined, limit: number): Promise<JjCommit[]> {
+		const r = revset ? ['-r', revset] : [];
+		return parseCommits(await this.exec(['log', '--no-graph', ...r, '-n', String(limit), '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+	}
+
 	async getChanges(revision: string): Promise<JjFileChange[]> {
 		return parseFileChanges(await this.exec(['log', '--no-graph', '-r', rev(revision), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
 	}
@@ -296,8 +324,20 @@ export class JjRepository {
 		await this.exec(['commit', '-m', message]);
 	}
 
-	async new(): Promise<void> {
-		await this.exec(['new']);
+	async new(parents: string[] = []): Promise<void> {
+		await this.exec(['new', ...parents.map(rev)]);
+	}
+
+	async edit(revision: string): Promise<void> {
+		await this.exec(['edit', rev(revision)]);
+	}
+
+	async abandon(revisions: string[]): Promise<void> {
+		await this.exec(['abandon', ...revisions.map(rev)]);
+	}
+
+	async rebase(mode: RebaseMode, sources: string[], placement: RebasePlacement, targets: string[]): Promise<void> {
+		await this.exec(rebaseArgs(mode, sources, placement, targets));
 	}
 
 	/** Discard changes to `paths` in `revision` (restores them from its parents). */
@@ -312,6 +352,14 @@ export class JjRepository {
 	 */
 	async squash(from: string, into: string, paths: string[] | undefined): Promise<void> {
 		await this.exec(['squash', '--from', rev(from), '--into', rev(into), '--keep-emptied', '--use-destination-message', ...(paths ? ['--', ...paths.map(fileset)] : [])]);
+	}
+
+	/**
+	 * Squash all of `from` into `into` (abandoning `from`). `message` undefined keeps the
+	 * destination's description; otherwise it becomes the combined description. Never opens an editor.
+	 */
+	async squashChange(from: string, into: string, message: string | undefined): Promise<void> {
+		await this.exec(['squash', '--from', rev(from), '--into', rev(into), ...(message === undefined ? ['--use-destination-message'] : ['-m', message])]);
 	}
 
 	async revertOperation(id: string): Promise<void> {

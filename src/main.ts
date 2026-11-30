@@ -3,6 +3,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { ExtensionContext, l10n, window, workspace } from 'vscode';
+import { ChangesView } from './changesView';
 import { CommandCenter } from './commands';
 import { JjDecorationProvider } from './decorationProvider';
 import { JjFileSystemProvider } from './fileSystemProvider';
@@ -10,13 +11,19 @@ import { Jj } from './jj';
 import { Model } from './model';
 import { OperationsView } from './operationsView';
 
-export async function activate(context: ExtensionContext): Promise<void> {
+/** Returned from activate() for the integration tests. Not a public API. */
+export interface TestApi {
+	model: Model;
+	changesView: ChangesView;
+}
+
+export async function activate(context: ExtensionContext): Promise<TestApi | undefined> {
 	const logger = window.createOutputChannel('jj', { log: true });
 	context.subscriptions.push(logger);
 
 	if (!workspace.isTrusted) {
 		context.subscriptions.push(workspace.onDidGrantWorkspaceTrust(() => activate(context)));
-		return;
+		return undefined;
 	}
 
 	let jj: Jj;
@@ -28,17 +35,20 @@ export async function activate(context: ExtensionContext): Promise<void> {
 		if (await workspace.findFiles('.jj/repo/**', null, 1).then(f => f.length > 0)) {
 			void window.showWarningMessage(l10n.t('jj was not found. Install it or set "jj.path".'));
 		}
-		return;
+		return undefined;
 	}
 
 	const model = new Model(jj, logger, context.workspaceState);
+	const changesView = new ChangesView(model);
 	context.subscriptions.push(
 		model,
-		new CommandCenter(model, logger),
+		changesView,
+		new CommandCenter(model, changesView, logger),
 		new JjFileSystemProvider(model),
 		new JjDecorationProvider(model),
 		new OperationsView(model),
 	);
+	return { model, changesView };
 }
 
 export function deactivate(): void { }

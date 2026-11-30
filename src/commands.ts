@@ -6,8 +6,9 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
-import { commands, Disposable, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
-import { JjError } from './jj';
+import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
+import { JjCommit, JjError, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource, shortId } from './repository';
@@ -41,7 +42,7 @@ export class CommandCenter implements Disposable {
 
 	private disposables: Disposable[];
 
-	constructor(private readonly model: Model, private readonly logger: LogOutputChannel) {
+	constructor(private readonly model: Model, private readonly changesView: ChangesView, private readonly logger: LogOutputChannel) {
 		this.disposables = Commands.map(({ commandId, method, options }) =>
 			commands.registerCommand(commandId, async (...args: any[]) => {
 				try {
@@ -254,19 +255,225 @@ export class CommandCenter implements Disposable {
 		this.logger.show();
 	}
 
+	// --- Changes view -------------------------------------------------------------------------
+
+	@command('jj.changes.refresh')
+	async refreshChanges(): Promise<void> {
+		await Promise.all(this.model.repositories.map(r => r.refresh()));
+	}
+
+	@command('jj.change.openFile')
+	async openChangeFile(node: ChangeFileNode): Promise<void> {
+		const { left, right } = node.diffUris;
+		const title = `${path.basename(node.change.path)} (${shortId(node.commit.changeId)})`;
+		if (left && right) {
+			await commands.executeCommand('vscode.diff', left, right, title);
+		} else {
+			await commands.executeCommand('vscode.open', left ?? right);
+		}
+	}
+
+	@command('jj.change.copyId')
+	async copyChangeId(node: ChangeNode): Promise<void> {
+		await env.clipboard.writeText(node.commit.changeId);
+		window.setStatusBarMessage(l10n.t('Copied {0}', node.commit.changeId), 3000);
+	}
+
+	@command('jj.change.edit')
+	async editChange(node: ChangeNode): Promise<void> {
+		await workspace.saveAll(false);
+		await this.mutate(node.repository, l10n.t('Editing…'), () => node.repository.jj.edit(ref(node.commit)));
+	}
+
+	@command('jj.change.new')
+	async newChange(node: ChangeNode): Promise<void> {
+		// With several changes selected this creates a merge of all of them.
+		const parents = this.changesView.selectionFor(node).map(n => ref(n.commit));
+		await workspace.saveAll(false);
+		await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new(parents));
+	}
+
+	@command('jj.change.describe')
+	async describeChange(node: ChangeNode): Promise<void> {
+		const message = await window.showInputBox({
+			prompt: l10n.t('Description for {0}', shortId(node.commit.changeId)),
+			value: node.commit.description.replace(/\n$/, ''),
+			ignoreFocusOut: true,
+		});
+		if (message === undefined) {
+			return;
+		}
+		await this.mutate(node.repository, l10n.t('Describing…'), () => node.repository.jj.describe(ref(node.commit), message));
+	}
+
+	@command('jj.change.abandon')
+	async abandonChange(node: ChangeNode): Promise<void> {
+		const nodes = this.changesView.selectionFor(node).filter(n => !n.commit.immutable);
+		if (nodes.length === 0) {
+			return;
+		}
+		const what = nodes.length === 1 ? describeCommit(nodes[0].commit) : l10n.t('{0} changes', nodes.length);
+		if (!await this.confirm(l10n.t('Abandon {0}?', what), l10n.t('Abandon'), l10n.t('Descendants are rebased onto the parent. This can be undone.'))) {
+			return;
+		}
+		await workspace.saveAll(false);
+		await this.mutate(node.repository, l10n.t('Abandoning…'), () => node.repository.jj.abandon(nodes.map(n => ref(n.commit))), l10n.t('Abandoned {0}.', what));
+	}
+
+	@command('jj.change.squash')
+	async squashChangeIntoParent(node: ChangeNode): Promise<void> {
+		const { commit, repository } = node;
+		const parent = repository.log.find(c => c.commitId === commit.parents[0]) ?? (await repository.jj.getCommits(commit.parents[0]))[0];
+		if (commit.parents.length !== 1 || !parent || parent.immutable) {
+			window.showWarningMessage(l10n.t('{0} has no single mutable parent to squash into.', shortId(commit.changeId)));
+			return;
+		}
+		// Combine descriptions the way jj's editor template would, but without an editor.
+		const child = commit.description.trim();
+		const dest = parent.description.trim();
+		const message = !child ? undefined : !dest ? child : `${dest}\n\n${child}`;
+		await workspace.saveAll(false);
+		await this.mutate(repository, l10n.t('Squashing…'), () => repository.jj.squashChange(ref(commit), ref(parent), message),
+			l10n.t('Squashed {0} into {1}.', shortId(commit.changeId), shortId(parent.changeId)));
+	}
+
+	@command('jj.change.moveUp')
+	async moveChangeUp(node?: ChangeNode): Promise<void> {
+		await this.moveInStack(node, 'up');
+	}
+
+	@command('jj.change.moveDown')
+	async moveChangeDown(node?: ChangeNode): Promise<void> {
+		await this.moveInStack(node, 'down');
+	}
+
+	/** Swap a change with its only child (up) or only parent (down) in a linear stack. */
+	private async moveInStack(node: ChangeNode | undefined, direction: 'up' | 'down'): Promise<void> {
+		node ??= this.changesView.selectedChanges[0];
+		if (!node || node.commit.immutable) {
+			return;
+		}
+		const { commit, repository } = node;
+		if (direction === 'up') {
+			const children = repository.log.filter(c => c.parents.includes(commit.commitId));
+			if (children.length !== 1) {
+				window.setStatusBarMessage(l10n.t('Can only move up a change with exactly one child.'), 4000);
+				return;
+			}
+			await this.rebase(repository, [commit], 'revision', 'after', children[0]);
+		} else {
+			const parent = commit.parents.length === 1 ? repository.log.find(c => c.commitId === commit.parents[0]) : undefined;
+			if (!parent || parent.immutable) {
+				window.setStatusBarMessage(l10n.t('Can only move down onto a single mutable parent.'), 4000);
+				return;
+			}
+			await this.rebase(repository, [commit], 'revision', 'before', parent);
+		}
+	}
+
+	/** Drag-and-drop target: show the rebase choices for dropping `sources` on `target`. */
+	@command('jj.change.rebaseOnto')
+	async rebaseOnto(sources: ChangeNode[], target: ChangeNode): Promise<void> {
+		await this.pickAndRebase(target.repository, sources.map(s => s.commit), target.commit);
+	}
+
+	/** Context menu: pick a destination, then a rebase mode. */
+	@command('jj.change.rebase')
+	async rebaseChange(node: ChangeNode): Promise<void> {
+		const sources = this.changesView.selectionFor(node).map(n => n.commit);
+		const repository = node.repository;
+		const sourceIds = new Set(sources.map(s => s.commitId));
+		type Pick = QuickPickItem & { commit?: JjCommit; revset?: boolean };
+		const picks: Pick[] = [
+			{ label: l10n.t('$(symbol-misc) Enter a revset…'), revset: true },
+			{ label: '', kind: QuickPickItemKind.Separator },
+			...repository.log.filter(c => !sourceIds.has(c.commitId) && !c.root).map(c => ({
+				label: `${c.currentWorkingCopy ? '@ ' : ''}${firstLine(c.description) || l10n.t('(no description set)')}`,
+				description: [shortId(c.changeId), ...c.bookmarks].join('  '),
+				commit: c,
+			})),
+		];
+		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('Rebase {0} onto…', sources.map(s => shortId(s.changeId)).join(', ')), matchOnDescription: true });
+		if (!pick) {
+			return;
+		}
+		let target = pick.commit;
+		if (pick.revset) {
+			const revset = await window.showInputBox({ prompt: l10n.t('Destination revset (must resolve to one change)'), value: 'trunk()' });
+			if (!revset) {
+				return;
+			}
+			const resolved = await repository.jj.getCommits(revset);
+			if (resolved.length !== 1) {
+				window.showErrorMessage(l10n.t('"{0}" resolved to {1} changes; expected exactly one.', revset, resolved.length));
+				return;
+			}
+			target = resolved[0];
+		}
+		await this.pickAndRebase(repository, sources, target!);
+	}
+
+	private async pickAndRebase(repository: Repository, sources: JjCommit[], target: JjCommit): Promise<void> {
+		if (sources.some(s => s.commitId === target.commitId)) {
+			return;
+		}
+		const immutable = sources.filter(s => s.immutable);
+		if (immutable.length > 0) {
+			window.showWarningMessage(l10n.t('{0} is immutable and cannot be rebased.', shortId(immutable[0].changeId)));
+			return;
+		}
+
+		const s = sources.map(c => shortId(c.changeId)).join(', ');
+		const t = shortId(target.changeId);
+		const cmd = (mode: RebaseMode, placement: RebasePlacement) =>
+			'jj ' + rebaseArgs(mode, sources.map(c => shortId(ref(c))), placement, [shortId(ref(target))]).join(' ');
+		type Pick = QuickPickItem & { mode: RebaseMode; placement: RebasePlacement };
+		const option = (label: string, mode: RebaseMode, placement: RebasePlacement): Pick =>
+			({ label, detail: cmd(mode, placement), mode, placement });
+		const picks: (Pick | QuickPickItem)[] = [
+			{ label: l10n.t('Onto {0} (as its child)', t), kind: QuickPickItemKind.Separator },
+			option(l10n.t('$(type-hierarchy-sub) Move {0} and descendants', s), 'source', 'onto'),
+			option(l10n.t('$(git-commit) Move only {0}', s), 'revision', 'onto'),
+			option(l10n.t('$(git-branch) Move the whole branch of {0}', s), 'branch', 'onto'),
+			{ label: l10n.t('Into the stack at {0}', t), kind: QuickPickItemKind.Separator },
+			option(l10n.t('$(arrow-up) Insert {0} after {1}', s, t), 'revision', 'after'),
+			option(l10n.t('$(arrow-down) Insert {0} before {1}', s, t), 'revision', 'before'),
+			option(l10n.t('$(arrow-up) Insert {0} and descendants after {1}', s, t), 'source', 'after'),
+			option(l10n.t('$(arrow-down) Insert {0} and descendants before {1}', s, t), 'source', 'before'),
+		];
+		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('Rebase {0} → {1}', s, t) }) as Pick | undefined;
+		if (!pick) {
+			return;
+		}
+		await this.rebase(repository, sources, pick.mode, pick.placement, target);
+	}
+
+	private async rebase(repository: Repository, sources: JjCommit[], mode: RebaseMode, placement: RebasePlacement, target: JjCommit): Promise<void> {
+		const conflictsBefore = new Set(repository.log.filter(c => c.conflict).map(c => c.changeId));
+		await workspace.saveAll(false);
+		await this.mutate(repository, l10n.t('Rebasing…'),
+			() => repository.jj.rebase(mode, sources.map(ref), placement, [ref(target)]),
+			() => {
+				const newConflicts = repository.log.filter(c => c.conflict && !conflictsBefore.has(c.changeId)).length;
+				const done = l10n.t('Rebased {0}.', sources.map(c => shortId(c.changeId)).join(', '));
+				return newConflicts > 0 ? `${done} ${l10n.t('⚠ {0} change(s) now have conflicts.', newConflicts)}` : done;
+			});
+	}
+
 	// --- Helpers ------------------------------------------------------------------------------
 
 	/**
 	 * Run a mutating jj command, then refresh. If `doneMessage` is given, show it with an Undo
 	 * button that reverts exactly this operation (`jj op revert`), so later edits survive.
 	 */
-	private async mutate(repository: Repository, title: string, fn: () => Promise<void>, doneMessage?: string): Promise<void> {
+	private async mutate(repository: Repository, title: string, fn: () => Promise<void>, doneMessage?: string | (() => string)): Promise<void> {
 		await this.withProgress(title, fn);
 		await repository.refresh();
 
 		const opId = repository.undoState.undoTarget?.first.id;
 		if (doneMessage && opId) {
-			void window.showInformationMessage(doneMessage, l10n.t('Undo')).then(async choice => {
+			const message = typeof doneMessage === 'function' ? doneMessage() : doneMessage;
+			void window.showInformationMessage(message, l10n.t('Undo')).then(async choice => {
 				if (!choice) {
 					return;
 				}
@@ -334,4 +541,12 @@ export class CommandCenter implements Disposable {
 
 function paths(repository: Repository, resources: Resource[]): string[] {
 	return resources.map(r => relativePath(repository.root, r.resourceUri.fsPath));
+}
+
+function firstLine(text: string): string {
+	return text.split('\n')[0];
+}
+
+function describeCommit(commit: JjCommit): string {
+	return `${shortId(commit.changeId)} "${firstLine(commit.description) || l10n.t('(no description set)')}"`;
 }

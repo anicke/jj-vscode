@@ -2,7 +2,7 @@
 
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
-Status: **Phase 1 scaffold.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
+Status: **Phase 1 done, Phase 2 in progress.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
 
 ## What works
 
@@ -13,6 +13,15 @@ Status: **Phase 1 scaffold.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
   (`jj squash --from/--into`, always non-interactive: `--keep-emptied --use-destination-message`).
 - Quick diff gutters and diff editors via a read-only `jj:` file system (`jj file show`).
 - Explorer decorations (M/A/D/R/C/!).
+- **jj Changes view**: `jj log` (your `revsets.log`, or `jj.log.revset`) as a list; each
+  change expands to its files with diffs. Icons mark @, immutable, merges and conflicts.
+  - **Drag and drop changes onto another change to rebase.** The drop opens a picker of
+    rebase modes (move with descendants / only this change / whole branch / insert
+    after / insert before), each showing the exact `jj rebase` command.
+  - Alt+↑ / Alt+↓ reorders a change within a linear stack.
+  - Context menu: New on top (multi-select = merge), Edit, Describe, Rebase onto… (with
+    revset input), Squash into parent, Abandon, Copy change ID.
+  - After a rebase, a notification reports new conflicts and offers Undo.
 - **jj Operations view**: the op log, with undo/redo state; per-op "Undo this operation"
   (`jj op revert`), "Restore to here" (`jj op restore`), and click to `jj op show`.
 - **Undo / Redo** (Ctrl+Z / Ctrl+Shift+Z in the SCM and Operations views). These keep
@@ -26,6 +35,8 @@ Status: **Phase 1 scaffold.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
 npm install
 npm run compile        # typecheck + bundle to dist/
 npm run test:backend   # runs the jj backend against real temp repos (no VS Code needed)
+npm run test:integration  # drives the extension in real VS Code (opens a window; uses
+                          # /usr/share/code/code or $VSCODE_EXECUTABLE, else downloads one)
 ```
 
 Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
@@ -35,6 +46,7 @@ Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
 | File | Role | Upstream origin (microsoft/vscode `extensions/git`) |
 |---|---|---|
 | `src/jj.ts` | jj CLI runner, JSON templates, serialized command queue | role of `git.ts`, new code |
+| `src/changesView.ts` | jj Changes tree + drag-and-drop rebase | new |
 | `src/undoStack.ts` | undo/redo rebuilt from the op log | new |
 | `src/repository.ts` | SourceControl, resource groups, quick diff, watchers | role of `repository.ts`, new code |
 | `src/model.ts` | repo discovery and lifecycle | shape of `model.ts`, new code |
@@ -53,5 +65,7 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 - Undoing an action that changed @'s tree, *after* further edits, asks to drop those edits
   instead of 3-way merging them.
 - `ui.editor="false"` guard is POSIX-only (Windows needs a different no-op editor).
-- Phase 2: change graph with drag-and-drop rebase, bookmarks, git fetch/push, line-level
-  squash, conflict resolution in the merge editor.
+- Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
+  only (no between-row drop zones). A webview graph can replace it.
+- Rest of Phase 2: bookmarks, git fetch/push, line-level squash, conflict resolution in
+  the merge editor.

@@ -103,6 +103,10 @@ export class Repository implements Disposable {
 	private _parents: JjCommit[] = [];
 	get parents(): JjCommit[] { return this._parents; }
 
+	private _log: JjCommit[] = [];
+	/** Changes shown in the jj Changes view, in `jj log` order. */
+	get log(): JjCommit[] { return this._log; }
+
 	private _operations: JjOperation[] = [];
 	get operations(): JjOperation[] { return this._operations; }
 
@@ -209,10 +213,12 @@ export class Repository implements Disposable {
 			const showParent = config.get<boolean>('showParentChanges', true) && parents.length === 1 && !parents[0].immutable;
 			const parentChanges = showParent ? await this.jj.getChanges(parents[0].commitId) : [];
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
+			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
 
 			this._workingCopy = workingCopy;
 			this._parents = parents;
 			this._operations = operations;
+			this._log = log;
 			this._undoState = computeUndoState(operations);
 
 			const base = parents.length === 1 ? parents[0].commitId : undefined;

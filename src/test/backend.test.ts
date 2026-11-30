@@ -8,7 +8,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Jj, JjRepository, Logger } from '../jj';
+import { Jj, JjRepository, Logger, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, operationLabel } from '../undoStack';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
@@ -170,4 +170,93 @@ test('undoing a discard after further edits asks before dropping them', async ()
 	assert.equal((await undo(repo, true)).result, 'done');
 	assert.equal(read(root, 'a.txt'), 'precious\n');
 	assert.equal(read(root, 'b.txt'), 'b\n', 'later edit dropped from the working copy (still in the op log)');
+});
+
+// --- Phase 2: changes / rebase ----------------------------------------------------------------
+
+/** Build a linear stack A ← B ← C (C is @'s parent) and return the commits by description. */
+async function stack(root: string, repo: JjRepository) {
+	for (const name of ['A', 'B', 'C']) {
+		write(root, `${name}.txt`, `${name}\n`);
+		await repo.commit(name);
+	}
+	const log = await repo.getLog('mutable()', 50);
+	const by = (d: string) => log.find(c => c.description === `${d}\n`)!;
+	return { A: by('A'), B: by('B'), C: by('C'), log };
+}
+
+test('log exposes the fields the Changes view needs', async () => {
+	const { root, repo } = await makeRepo();
+	const { A, log } = await stack(root, repo);
+	const wc = log.find(c => c.currentWorkingCopy)!;
+	assert.ok(wc, 'working copy is in the log');
+	assert.equal(A.immutable, false);
+	assert.equal(A.divergent, false);
+	assert.equal(ref(A), A.changeId);
+	const [root0] = await repo.getCommits('root()');
+	assert.equal(root0.root, true);
+	assert.equal(root0.immutable, true);
+});
+
+test('rebaseArgs builds the expected command lines', () => {
+	assert.deepEqual(rebaseArgs('source', ['x'], 'onto', ['y']), ['rebase', '-s', 'x', '-o', 'y']);
+	assert.deepEqual(rebaseArgs('revision', ['x', 'z'], 'after', ['y']), ['rebase', '-r', 'x', '-r', 'z', '-A', 'y']);
+	assert.deepEqual(rebaseArgs('branch', ['x'], 'before', ['y']), ['rebase', '-b', 'x', '-B', 'y']);
+	assert.throws(() => rebaseArgs('source', ['x; rm -rf'], 'onto', ['y']));
+});
+
+test('move up / down in a stack (rebase -r -A / -B) and undo it', async () => {
+	const { root, repo } = await makeRepo();
+	const { A, B } = await stack(root, repo);
+	const order = async () => (await repo.getLog('::@- & mutable()', 50)).map(c => c.description.trim());
+	assert.deepEqual(await order(), ['C', 'B', 'A']);
+
+	// Move A up (swap with its child B): rebase -r A -A B
+	await repo.rebase('revision', [ref(A)], 'after', [ref(B)]);
+	assert.deepEqual(await order(), ['C', 'A', 'B']);
+	assert.ok(fs.existsSync(path.join(root, 'A.txt')), 'files still present');
+
+	// Undo restores the original order.
+	assert.equal((await undo(repo)).result, 'done');
+	assert.deepEqual(await order(), ['C', 'B', 'A']);
+
+	// Move C down (before its parent B): rebase -r C -B B
+	const { C } = { C: (await repo.getLog('description(exact:"C\n")', 1))[0] };
+	await repo.rebase('revision', [ref(C)], 'before', [ref(B)]);
+	assert.deepEqual(await order(), ['B', 'C', 'A']);
+});
+
+test('rebase that conflicts records the conflict, and undo removes it', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', 'base\n');
+	await repo.commit('base');
+	write(root, 'f.txt', 'one\n');
+	await repo.commit('one');
+	write(root, 'f.txt', 'two\n');
+	await repo.commit('two');
+	const log = await repo.getLog('mutable()', 50);
+	const one = log.find(c => c.description === 'one\n')!;
+	const base = log.find(c => c.description === 'base\n')!;
+	const two = log.find(c => c.description === 'two\n')!;
+
+	// Move "two" directly onto "base": its diff (one→two) no longer applies cleanly.
+	await repo.rebase('source', [ref(two)], 'onto', [ref(base)]);
+	const after = await repo.getLog('mutable()', 50);
+	assert.ok(after.find(c => c.changeId === two.changeId)!.conflict, 'two is now conflicted');
+	assert.ok(!after.find(c => c.changeId === one.changeId)!.conflict);
+
+	await undo(repo);
+	const restored = await repo.getLog('mutable()', 50);
+	assert.ok(!restored.some(c => c.conflict), 'no conflicts after undo');
+});
+
+test('squash a whole change into its parent combines descriptions without an editor', async () => {
+	const { root, repo } = await makeRepo();
+	const { B, C } = await stack(root, repo);
+	await repo.squashChange(ref(C), ref(B), 'B\n\nC');
+	const log = await repo.getLog('mutable()', 50);
+	assert.equal(log.find(c => c.changeId === C.changeId), undefined, 'C abandoned');
+	const merged = log.find(c => c.changeId === B.changeId)!;
+	assert.equal(merged.description, 'B\n\nC\n');
+	assert.equal((await repo.show(merged.commitId, 'C.txt'))?.toString(), 'C\n');
 });

@@ -23,93 +23,585 @@
 	},
 	"contributes": {
 		"commands": [
-			{ "command": "jj.refresh", "title": "Refresh", "category": "jj", "icon": "$(refresh)" },
-			{ "command": "jj.describe", "title": "Describe Working Copy", "category": "jj", "icon": "$(edit)" },
-			{ "command": "jj.commit", "title": "Commit (Describe + New)", "category": "jj", "icon": "$(check)" },
-			{ "command": "jj.new", "title": "New Change", "category": "jj", "icon": "$(add)" },
-			{ "command": "jj.openChange", "title": "Open Changes", "category": "jj", "icon": "$(compare-changes)" },
-			{ "command": "jj.openFile", "title": "Open File", "category": "jj", "icon": "$(go-to-file)" },
-			{ "command": "jj.restore", "title": "Discard Changes", "category": "jj", "icon": "$(discard)" },
-			{ "command": "jj.restoreAll", "title": "Discard All Changes", "category": "jj", "icon": "$(discard)" },
-			{ "command": "jj.squash", "title": "Move to Parent (Squash)", "category": "jj", "icon": "$(arrow-down)" },
-			{ "command": "jj.squashAll", "title": "Move All to Parent (Squash)", "category": "jj", "icon": "$(arrow-down)" },
-			{ "command": "jj.unsquash", "title": "Move to Working Copy", "category": "jj", "icon": "$(arrow-up)" },
-			{ "command": "jj.undo", "title": "Undo Last Operation", "category": "jj", "icon": "$(discard)" },
-			{ "command": "jj.redo", "title": "Redo Operation", "category": "jj", "icon": "$(redo)" },
-			{ "command": "jj.op.revert", "title": "Undo This Operation", "category": "jj", "icon": "$(discard)" },
-			{ "command": "jj.op.restore", "title": "Restore Repository to This Operation", "category": "jj", "icon": "$(history)" },
-			{ "command": "jj.op.show", "title": "Show Operation", "category": "jj" },
-			{ "command": "jj.op.refresh", "title": "Refresh Operations", "category": "jj", "icon": "$(refresh)" },
-			{ "command": "jj.showOutput", "title": "Show jj Output", "category": "jj" }
+			{
+				"command": "jj.refresh",
+				"title": "Refresh",
+				"category": "jj",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "jj.describe",
+				"title": "Describe Working Copy",
+				"category": "jj",
+				"icon": "$(edit)"
+			},
+			{
+				"command": "jj.commit",
+				"title": "Commit (Describe + New)",
+				"category": "jj",
+				"icon": "$(check)"
+			},
+			{
+				"command": "jj.new",
+				"title": "New Change",
+				"category": "jj",
+				"icon": "$(add)"
+			},
+			{
+				"command": "jj.openChange",
+				"title": "Open Changes",
+				"category": "jj",
+				"icon": "$(compare-changes)"
+			},
+			{
+				"command": "jj.openFile",
+				"title": "Open File",
+				"category": "jj",
+				"icon": "$(go-to-file)"
+			},
+			{
+				"command": "jj.restore",
+				"title": "Discard Changes",
+				"category": "jj",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.restoreAll",
+				"title": "Discard All Changes",
+				"category": "jj",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.squash",
+				"title": "Move to Parent (Squash)",
+				"category": "jj",
+				"icon": "$(arrow-down)"
+			},
+			{
+				"command": "jj.squashAll",
+				"title": "Move All to Parent (Squash)",
+				"category": "jj",
+				"icon": "$(arrow-down)"
+			},
+			{
+				"command": "jj.unsquash",
+				"title": "Move to Working Copy",
+				"category": "jj",
+				"icon": "$(arrow-up)"
+			},
+			{
+				"command": "jj.undo",
+				"title": "Undo Last Operation",
+				"category": "jj",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.redo",
+				"title": "Redo Operation",
+				"category": "jj",
+				"icon": "$(redo)"
+			},
+			{
+				"command": "jj.op.revert",
+				"title": "Undo This Operation",
+				"category": "jj",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.op.restore",
+				"title": "Restore Repository to This Operation",
+				"category": "jj",
+				"icon": "$(history)"
+			},
+			{
+				"command": "jj.op.show",
+				"title": "Show Operation",
+				"category": "jj"
+			},
+			{
+				"command": "jj.op.refresh",
+				"title": "Refresh Operations",
+				"category": "jj",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "jj.showOutput",
+				"title": "Show jj Output",
+				"category": "jj"
+			},
+			{
+				"command": "jj.changes.refresh",
+				"title": "Refresh Changes",
+				"category": "jj",
+				"icon": "$(refresh)"
+			},
+			{
+				"command": "jj.change.openFile",
+				"title": "Open Changes",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.copyId",
+				"title": "Copy Change ID",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.edit",
+				"title": "Edit Change (jj edit)",
+				"category": "jj",
+				"icon": "$(edit)"
+			},
+			{
+				"command": "jj.change.new",
+				"title": "New Change on Top (jj new)",
+				"category": "jj",
+				"icon": "$(add)"
+			},
+			{
+				"command": "jj.change.describe",
+				"title": "Describe…",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.abandon",
+				"title": "Abandon",
+				"category": "jj",
+				"icon": "$(trash)"
+			},
+			{
+				"command": "jj.change.squash",
+				"title": "Squash into Parent",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.rebase",
+				"title": "Rebase onto…",
+				"category": "jj",
+				"icon": "$(git-pull-request-go-to-changes)"
+			},
+			{
+				"command": "jj.change.rebaseOnto",
+				"title": "Rebase",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.moveUp",
+				"title": "Move Change Up in Stack",
+				"category": "jj",
+				"icon": "$(arrow-up)"
+			},
+			{
+				"command": "jj.change.moveDown",
+				"title": "Move Change Down in Stack",
+				"category": "jj",
+				"icon": "$(arrow-down)"
+			}
 		],
 		"views": {
 			"scm": [
-				{ "id": "jj.operations", "name": "jj Operations", "when": "jj.hasRepository" }
+				{
+					"id": "jj.changes",
+					"name": "jj Changes",
+					"when": "jj.hasRepository"
+				},
+				{
+					"id": "jj.operations",
+					"name": "jj Operations",
+					"when": "jj.hasRepository"
+				}
 			]
 		},
 		"menus": {
 			"commandPalette": [
-				{ "command": "jj.openChange", "when": "false" },
-				{ "command": "jj.openFile", "when": "false" },
-				{ "command": "jj.restore", "when": "false" },
-				{ "command": "jj.squash", "when": "false" },
-				{ "command": "jj.unsquash", "when": "false" },
-				{ "command": "jj.op.revert", "when": "false" },
-				{ "command": "jj.op.restore", "when": "false" },
-				{ "command": "jj.op.show", "when": "false" }
+				{
+					"command": "jj.openChange",
+					"when": "false"
+				},
+				{
+					"command": "jj.openFile",
+					"when": "false"
+				},
+				{
+					"command": "jj.restore",
+					"when": "false"
+				},
+				{
+					"command": "jj.squash",
+					"when": "false"
+				},
+				{
+					"command": "jj.unsquash",
+					"when": "false"
+				},
+				{
+					"command": "jj.op.revert",
+					"when": "false"
+				},
+				{
+					"command": "jj.op.restore",
+					"when": "false"
+				},
+				{
+					"command": "jj.op.show",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.openFile",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.copyId",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.edit",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.new",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.describe",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.abandon",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.squash",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.rebase",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.rebaseOnto",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.moveUp",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.moveDown",
+					"when": "false"
+				}
 			],
 			"scm/title": [
-				{ "command": "jj.commit", "group": "navigation@1", "when": "scmProvider == jj" },
-				{ "command": "jj.new", "group": "navigation@2", "when": "scmProvider == jj" },
-				{ "command": "jj.undo", "group": "navigation@3", "when": "scmProvider == jj" },
-				{ "command": "jj.redo", "group": "navigation@4", "when": "scmProvider == jj" },
-				{ "command": "jj.refresh", "group": "navigation@5", "when": "scmProvider == jj" },
-				{ "command": "jj.describe", "group": "1_change", "when": "scmProvider == jj" },
-				{ "command": "jj.showOutput", "group": "9_output", "when": "scmProvider == jj" }
+				{
+					"command": "jj.commit",
+					"group": "navigation@1",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.new",
+					"group": "navigation@2",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.undo",
+					"group": "navigation@3",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.redo",
+					"group": "navigation@4",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.refresh",
+					"group": "navigation@5",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.describe",
+					"group": "1_change",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.showOutput",
+					"group": "9_output",
+					"when": "scmProvider == jj"
+				}
 			],
 			"scm/resourceGroup/context": [
-				{ "command": "jj.squashAll", "group": "inline@1", "when": "scmProvider == jj && scmResourceGroup == workingCopy" },
-				{ "command": "jj.restoreAll", "group": "inline@2", "when": "scmProvider == jj && scmResourceGroup == workingCopy" }
+				{
+					"command": "jj.squashAll",
+					"group": "inline@1",
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+				},
+				{
+					"command": "jj.restoreAll",
+					"group": "inline@2",
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+				}
 			],
 			"scm/resourceState/context": [
-				{ "command": "jj.openFile", "group": "inline@1", "when": "scmProvider == jj" },
-				{ "command": "jj.squash", "group": "inline@2", "when": "scmProvider == jj && scmResourceGroup == workingCopy" },
-				{ "command": "jj.unsquash", "group": "inline@2", "when": "scmProvider == jj && scmResourceGroup == parent" },
-				{ "command": "jj.restore", "group": "inline@3", "when": "scmProvider == jj && scmResourceGroup != conflicts" },
-				{ "command": "jj.openChange", "group": "1_open", "when": "scmProvider == jj" }
+				{
+					"command": "jj.openFile",
+					"group": "inline@1",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.squash",
+					"group": "inline@2",
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+				},
+				{
+					"command": "jj.unsquash",
+					"group": "inline@2",
+					"when": "scmProvider == jj && scmResourceGroup == parent"
+				},
+				{
+					"command": "jj.restore",
+					"group": "inline@3",
+					"when": "scmProvider == jj && scmResourceGroup != conflicts"
+				},
+				{
+					"command": "jj.openChange",
+					"group": "1_open",
+					"when": "scmProvider == jj"
+				}
 			],
 			"view/title": [
-				{ "command": "jj.undo", "group": "navigation@1", "when": "view == jj.operations" },
-				{ "command": "jj.redo", "group": "navigation@2", "when": "view == jj.operations" },
-				{ "command": "jj.op.refresh", "group": "navigation@3", "when": "view == jj.operations" }
+				{
+					"command": "jj.undo",
+					"group": "navigation@1",
+					"when": "view == jj.operations"
+				},
+				{
+					"command": "jj.redo",
+					"group": "navigation@2",
+					"when": "view == jj.operations"
+				},
+				{
+					"command": "jj.op.refresh",
+					"group": "navigation@3",
+					"when": "view == jj.operations"
+				},
+				{
+					"command": "jj.undo",
+					"group": "navigation@1",
+					"when": "view == jj.changes"
+				},
+				{
+					"command": "jj.redo",
+					"group": "navigation@2",
+					"when": "view == jj.changes"
+				},
+				{
+					"command": "jj.changes.refresh",
+					"group": "navigation@3",
+					"when": "view == jj.changes"
+				}
 			],
 			"view/item/context": [
-				{ "command": "jj.op.revert", "group": "inline@1", "when": "view == jj.operations && viewItem == operation" },
-				{ "command": "jj.op.revert", "group": "1_op@1", "when": "view == jj.operations && viewItem == operation" },
-				{ "command": "jj.op.restore", "group": "1_op@2", "when": "view == jj.operations && viewItem =~ /^operation/" }
+				{
+					"command": "jj.op.revert",
+					"group": "inline@1",
+					"when": "view == jj.operations && viewItem == operation"
+				},
+				{
+					"command": "jj.op.revert",
+					"group": "1_op@1",
+					"when": "view == jj.operations && viewItem == operation"
+				},
+				{
+					"command": "jj.op.restore",
+					"group": "1_op@2",
+					"when": "view == jj.operations && viewItem =~ /^operation/"
+				},
+				{
+					"command": "jj.change.new",
+					"group": "inline@1",
+					"when": "view == jj.changes && viewItem =~ /^change/"
+				},
+				{
+					"command": "jj.change.edit",
+					"group": "inline@2",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/ && viewItem =~ /^(?!.* wc)/"
+				},
+				{
+					"command": "jj.change.new",
+					"group": "1_change@1",
+					"when": "view == jj.changes && viewItem =~ /^change/"
+				},
+				{
+					"command": "jj.change.edit",
+					"group": "1_change@2",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.describe",
+					"group": "1_change@3",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.rebase",
+					"group": "2_rewrite@1",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.squash",
+					"group": "2_rewrite@2",
+					"when": "view == jj.changes && viewItem =~ /^change mutable.* singleParent/"
+				},
+				{
+					"command": "jj.change.moveUp",
+					"group": "2_rewrite@3",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.moveDown",
+					"group": "2_rewrite@4",
+					"when": "view == jj.changes && viewItem =~ /^change mutable.* singleParent/"
+				},
+				{
+					"command": "jj.change.abandon",
+					"group": "3_destructive@1",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.copyId",
+					"group": "9_copy@1",
+					"when": "view == jj.changes && viewItem =~ /^change/"
+				}
 			]
 		},
 		"keybindings": [
-			{ "command": "jj.undo", "key": "ctrl+z", "mac": "cmd+z", "when": "focusedView == jj.operations || (focusedView == workbench.scm && jj.hasRepository && !inputFocus)" },
-			{ "command": "jj.redo", "key": "ctrl+shift+z", "mac": "cmd+shift+z", "when": "focusedView == jj.operations || (focusedView == workbench.scm && jj.hasRepository && !inputFocus)" }
+			{
+				"command": "jj.undo",
+				"key": "ctrl+z",
+				"mac": "cmd+z",
+				"when": "focusedView == jj.operations || (focusedView == workbench.scm && jj.hasRepository && !inputFocus)"
+			},
+			{
+				"command": "jj.redo",
+				"key": "ctrl+shift+z",
+				"mac": "cmd+shift+z",
+				"when": "focusedView == jj.operations || (focusedView == workbench.scm && jj.hasRepository && !inputFocus)"
+			},
+			{
+				"command": "jj.undo",
+				"key": "ctrl+z",
+				"mac": "cmd+z",
+				"when": "focusedView == jj.changes"
+			},
+			{
+				"command": "jj.redo",
+				"key": "ctrl+shift+z",
+				"mac": "cmd+shift+z",
+				"when": "focusedView == jj.changes"
+			},
+			{
+				"command": "jj.change.moveUp",
+				"key": "alt+up",
+				"when": "focusedView == jj.changes"
+			},
+			{
+				"command": "jj.change.moveDown",
+				"key": "alt+down",
+				"when": "focusedView == jj.changes"
+			}
 		],
 		"configuration": {
 			"title": "jj",
 			"properties": {
-				"jj.path": { "type": ["string", "null"], "default": null, "scope": "machine", "description": "Path to the jj executable. Defaults to `jj` on PATH." },
-				"jj.showParentChanges": { "type": "boolean", "default": true, "description": "Show the files changed in the parent change (@-) as a separate group." },
-				"jj.confirmUndo": { "type": "boolean", "default": true, "description": "Ask for confirmation before undoing or redoing an operation." },
-				"jj.operations.showSnapshots": { "type": "boolean", "default": false, "description": "Show 'snapshot working copy' operations in the jj Operations view." },
-				"jj.operations.limit": { "type": "number", "default": 100, "description": "Number of operations to load in the jj Operations view." },
-				"jj.promptToDisableGitInColocatedRepos": { "type": "boolean", "default": true, "description": "Offer to disable VS Code's built-in Git extension for workspaces with colocated jj+git repositories." }
+				"jj.path": {
+					"type": [
+						"string",
+						"null"
+					],
+					"default": null,
+					"scope": "machine",
+					"description": "Path to the jj executable. Defaults to `jj` on PATH."
+				},
+				"jj.showParentChanges": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show the files changed in the parent change (@-) as a separate group."
+				},
+				"jj.confirmUndo": {
+					"type": "boolean",
+					"default": true,
+					"description": "Ask for confirmation before undoing or redoing an operation."
+				},
+				"jj.log.revset": {
+					"type": "string",
+					"default": "",
+					"description": "Revset shown in the jj Changes view. Empty uses your `revsets.log` setting (what `jj log` shows)."
+				},
+				"jj.log.limit": {
+					"type": "number",
+					"default": 200,
+					"description": "Maximum number of changes in the jj Changes view."
+				},
+				"jj.operations.showSnapshots": {
+					"type": "boolean",
+					"default": false,
+					"description": "Show 'snapshot working copy' operations in the jj Operations view."
+				},
+				"jj.operations.limit": {
+					"type": "number",
+					"default": 100,
+					"description": "Number of operations to load in the jj Operations view."
+				},
+				"jj.promptToDisableGitInColocatedRepos": {
+					"type": "boolean",
+					"default": true,
+					"description": "Offer to disable VS Code's built-in Git extension for workspaces with colocated jj+git repositories."
+				}
 			}
 		},
 		"colors": [
-			{ "id": "jjDecoration.modifiedResourceForeground", "description": "Color for modified resources.", "defaults": { "light": "#895503", "dark": "#E2C08D", "highContrast": "#E2C08D" } },
-			{ "id": "jjDecoration.addedResourceForeground", "description": "Color for added resources.", "defaults": { "light": "#587c0c", "dark": "#81b88b", "highContrast": "#a1e3ad" } },
-			{ "id": "jjDecoration.deletedResourceForeground", "description": "Color for deleted resources.", "defaults": { "light": "#ad0707", "dark": "#c74e39", "highContrast": "#c74e39" } },
-			{ "id": "jjDecoration.renamedResourceForeground", "description": "Color for renamed or copied resources.", "defaults": { "light": "#007100", "dark": "#73C991", "highContrast": "#73C991" } },
-			{ "id": "jjDecoration.conflictingResourceForeground", "description": "Color for conflicted resources.", "defaults": { "light": "#ad0707", "dark": "#e4676b", "highContrast": "#c74e39" } }
+			{
+				"id": "jjDecoration.modifiedResourceForeground",
+				"description": "Color for modified resources.",
+				"defaults": {
+					"light": "#895503",
+					"dark": "#E2C08D",
+					"highContrast": "#E2C08D"
+				}
+			},
+			{
+				"id": "jjDecoration.addedResourceForeground",
+				"description": "Color for added resources.",
+				"defaults": {
+					"light": "#587c0c",
+					"dark": "#81b88b",
+					"highContrast": "#a1e3ad"
+				}
+			},
+			{
+				"id": "jjDecoration.deletedResourceForeground",
+				"description": "Color for deleted resources.",
+				"defaults": {
+					"light": "#ad0707",
+					"dark": "#c74e39",
+					"highContrast": "#c74e39"
+				}
+			},
+			{
+				"id": "jjDecoration.renamedResourceForeground",
+				"description": "Color for renamed or copied resources.",
+				"defaults": {
+					"light": "#007100",
+					"dark": "#73C991",
+					"highContrast": "#73C991"
+				}
+			},
+			{
+				"id": "jjDecoration.conflictingResourceForeground",
+				"description": "Color for conflicted resources.",
+				"defaults": {
+					"light": "#ad0707",
+					"dark": "#e4676b",
+					"highContrast": "#c74e39"
+				}
+			}
 		]
 	},
 	"scripts": {
@@ -117,11 +609,13 @@
 		"watch": "node esbuild.mjs --watch",
 		"typecheck": "tsc -p ./ --noEmit",
 		"test:backend": "node esbuild.mjs --test && node --test dist-test/*.test.js",
+		"test:integration": "tsc -p ./ --noEmit && node esbuild.mjs --integration && node dist-test/runTest.js",
 		"package": "node esbuild.mjs --production && vsce package --no-dependencies"
 	},
 	"devDependencies": {
 		"@types/node": "^22.0.0",
 		"@types/vscode": "~1.100.0",
+		"@vscode/test-electron": "^3.1.0",
 		"esbuild": "^0.25.0",
 		"typescript": "^5.8.0"
 	}
