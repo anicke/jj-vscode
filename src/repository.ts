@@ -1,0 +1,290 @@
+/*---------------------------------------------------------------------------------------------
+ *  A jj workspace shown in the Source Control view.
+ *
+ *  Role-equivalent of microsoft/vscode extensions/git/src/repository.ts (resource groups,
+ *  quick diff, refresh on file changes), rewritten for jj's model: there is no index, the
+ *  working copy *is* a change (@), and every command may first snapshot the working copy.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as fs from 'fs';
+import * as path from 'path';
+import {
+	Command, Disposable, Event, EventEmitter, LogOutputChannel, RelativePattern, scm, SourceControl,
+	SourceControlResourceDecorations, SourceControlResourceGroup, SourceControlResourceState,
+	ThemeColor, Uri, workspace, l10n,
+} from 'vscode';
+import { debounce, throttle } from './decorators';
+import { JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository } from './jj';
+import { toJjUri } from './uri';
+import { anyEvent, dispose, filterEvent, isDescendant } from './util';
+import { computeUndoState, operationLabel, UndoState } from './undoStack';
+
+export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';
+
+const STATUS_LETTER: Record<JjFileStatus, string> = { modified: 'M', added: 'A', removed: 'D', renamed: 'R', copied: 'C' };
+const STATUS_COLOR: Record<JjFileStatus, string> = {
+	modified: 'jjDecoration.modifiedResourceForeground',
+	added: 'jjDecoration.addedResourceForeground',
+	removed: 'jjDecoration.deletedResourceForeground',
+	renamed: 'jjDecoration.renamedResourceForeground',
+	copied: 'jjDecoration.renamedResourceForeground',
+};
+
+export class Resource implements SourceControlResourceState {
+
+	constructor(
+		readonly repository: Repository,
+		readonly group: ResourceGroupId,
+		readonly change: JjFileChange,
+		/** Commit whose version of the file is the "after" side. `undefined` = the file on disk. */
+		readonly commitId: string | undefined,
+		/** Commit whose version of the file is the "before" side, if there is exactly one parent. */
+		readonly baseCommitId: string | undefined,
+	) { }
+
+	get resourceUri(): Uri {
+		return Uri.file(path.join(this.repository.root, this.change.path));
+	}
+
+	get originalUri(): Uri {
+		return Uri.file(path.join(this.repository.root, this.change.source));
+	}
+
+	get letter(): string {
+		return this.change.conflict ? '!' : STATUS_LETTER[this.change.status];
+	}
+
+	get color(): ThemeColor {
+		return new ThemeColor(this.change.conflict ? 'jjDecoration.conflictingResourceForeground' : STATUS_COLOR[this.change.status]);
+	}
+
+	get tooltip(): string {
+		return this.change.conflict ? l10n.t('Conflicted') : this.change.status[0].toUpperCase() + this.change.status.slice(1);
+	}
+
+	get command(): Command {
+		return { command: 'jj.openChange', title: l10n.t('Open Changes'), arguments: [this] };
+	}
+
+	get decorations(): SourceControlResourceDecorations {
+		return {
+			strikeThrough: this.change.status === 'removed',
+			tooltip: this.tooltip,
+		};
+	}
+
+	get contextValue(): string {
+		return this.change.status;
+	}
+
+	/** Left and right side of a diff for this resource. */
+	get diffUris(): { left: Uri | undefined; right: Uri | undefined } {
+		const left = this.change.status === 'added' || !this.baseCommitId ? undefined : toJjUri(this.originalUri, this.baseCommitId);
+		const right = this.change.status === 'removed' ? undefined
+			: this.commitId ? toJjUri(this.resourceUri, this.commitId) : this.resourceUri;
+		return { left, right };
+	}
+}
+
+export class Repository implements Disposable {
+
+	readonly sourceControl: SourceControl;
+	readonly conflictsGroup: SourceControlResourceGroup;
+	readonly workingCopyGroup: SourceControlResourceGroup;
+	readonly parentGroup: SourceControlResourceGroup;
+
+	private _onDidChange = new EventEmitter<void>();
+	/** Fires after every refresh that observed a new operation. */
+	readonly onDidChange: Event<void> = this._onDidChange.event;
+
+	private _workingCopy: JjCommit | undefined;
+	get workingCopy(): JjCommit | undefined { return this._workingCopy; }
+
+	private _parents: JjCommit[] = [];
+	get parents(): JjCommit[] { return this._parents; }
+
+	private _operations: JjOperation[] = [];
+	get operations(): JjOperation[] { return this._operations; }
+
+	private _undoState: UndoState = { undone: new Set() };
+	get undoState(): UndoState { return this._undoState; }
+
+	/** Path → resource, for file decorations. */
+	private _resources = new Map<string, Resource>();
+	get resources(): ReadonlyMap<string, Resource> { return this._resources; }
+
+	private lastDescription: string | undefined;
+	private lastOperationId: string | undefined;
+	private disposables: Disposable[] = [];
+
+	constructor(readonly jj: JjRepository, private readonly logger: LogOutputChannel) {
+		const rootUri = Uri.file(jj.root);
+
+		this.sourceControl = scm.createSourceControl('jj', 'jj', rootUri);
+		this.sourceControl.acceptInputCommand = { command: 'jj.describe', title: l10n.t('Describe'), arguments: [this.sourceControl] };
+		this.sourceControl.inputBox.placeholder = l10n.t('Description of the working-copy change (Ctrl+Enter to describe)');
+		this.sourceControl.quickDiffProvider = {
+			provideOriginalResource: uri => {
+				if (uri.scheme !== 'file' || !isDescendant(this.root, uri.fsPath) || this._parents.length !== 1) {
+					// TODO: quick diff against the auto-merged parent tree for merge commits.
+					return undefined;
+				}
+				return toJjUri(uri, '@-', { replaceFileExtension: true });
+			}
+		};
+		this.disposables.push(this.sourceControl);
+
+		this.conflictsGroup = this.sourceControl.createResourceGroup('conflicts', l10n.t('Conflicts'));
+		this.workingCopyGroup = this.sourceControl.createResourceGroup('workingCopy', l10n.t('Working Copy (@)'));
+		this.parentGroup = this.sourceControl.createResourceGroup('parent', l10n.t('Parent (@-)'));
+		for (const group of [this.conflictsGroup, this.workingCopyGroup, this.parentGroup]) {
+			group.hideWhenEmpty = true;
+			this.disposables.push(group);
+		}
+
+		// Any file change in the workspace (minus jj/git internals) may need a snapshot.
+		const fileWatcher = workspace.createFileSystemWatcher(new RelativePattern(rootUri, '**'));
+		const onFileChange = filterEvent(
+			anyEvent(fileWatcher.onDidChange, fileWatcher.onDidCreate, fileWatcher.onDidDelete),
+			uri => !/^\.(jj|git)([\\/]|$)/.test(path.relative(this.root, uri.fsPath)),
+		);
+		this.disposables.push(fileWatcher, onFileChange(() => this.eventuallyRefresh()));
+
+		// New operations from anywhere (e.g. `jj` in a terminal) move the op heads.
+		const opHeads = this.opHeadsDir();
+		if (opHeads) {
+			const opWatcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(opHeads), '*'));
+			this.disposables.push(opWatcher, anyEvent(opWatcher.onDidChange, opWatcher.onDidCreate, opWatcher.onDidDelete)(() => this.eventuallyRefresh()));
+		}
+
+		this.disposables.push(workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('jj')) {
+				this.refresh();
+			}
+		}));
+	}
+
+	get root(): string {
+		return this.jj.root;
+	}
+
+	/** `.jj/repo` is a directory, or (in secondary workspaces) a file pointing to one. */
+	private opHeadsDir(): string | undefined {
+		try {
+			let repoDir = path.join(this.root, '.jj', 'repo');
+			if (fs.statSync(repoDir).isFile()) {
+				repoDir = path.resolve(path.join(this.root, '.jj'), fs.readFileSync(repoDir, 'utf8').trim());
+			}
+			return path.join(repoDir, 'op_heads', 'heads');
+		} catch (err) {
+			this.logger.warn(`Could not locate op heads for ${this.root}: ${err}`);
+			return undefined;
+		}
+	}
+
+	/** Resolve a commit id or `@-` to a commit id using the last refreshed state. */
+	resolveRevision(rev: string): string | undefined {
+		if (rev === '@-') {
+			return this._parents.length === 1 ? this._parents[0].commitId : undefined;
+		}
+		return rev;
+	}
+
+	@debounce(500)
+	private eventuallyRefresh(): void {
+		this.refresh();
+	}
+
+	/**
+	 * Re-read state. The first query snapshots the working copy (at most one snapshot per
+	 * refresh); everything after it runs with --ignore-working-copy.
+	 */
+	@throttle
+	async refresh(): Promise<void> {
+		try {
+			const config = workspace.getConfiguration('jj', Uri.file(this.root));
+			const workingCopy = await this.jj.getWorkingCopy();
+			const parents = await this.jj.getCommits(workingCopy.parents.join('|'));
+			const changes = await this.jj.getChanges(workingCopy.commitId);
+			const showParent = config.get<boolean>('showParentChanges', true) && parents.length === 1 && !parents[0].immutable;
+			const parentChanges = showParent ? await this.jj.getChanges(parents[0].commitId) : [];
+			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
+
+			this._workingCopy = workingCopy;
+			this._parents = parents;
+			this._operations = operations;
+			this._undoState = computeUndoState(operations);
+
+			const base = parents.length === 1 ? parents[0].commitId : undefined;
+			const grandparent = showParent && parents[0].parents.length === 1 ? parents[0].parents[0] : undefined;
+			const wcResources = changes.map(c => new Resource(this, c.conflict ? 'conflicts' : 'workingCopy', c, undefined, base));
+			const parentResources = parentChanges.map(c => new Resource(this, 'parent', c, parents[0].commitId, grandparent));
+
+			this.conflictsGroup.resourceStates = wcResources.filter(r => r.group === 'conflicts');
+			this.workingCopyGroup.resourceStates = wcResources.filter(r => r.group === 'workingCopy');
+			this.parentGroup.resourceStates = parentResources;
+			this.workingCopyGroup.label = `${l10n.t('Working Copy (@)')} ${shortId(workingCopy.changeId)}${workingCopy.conflict ? ' ⚠' : ''}`;
+			this.parentGroup.label = showParent ? `${l10n.t('Parent (@-)')} ${shortId(parents[0].changeId)} ${firstLine(parents[0].description)}` : l10n.t('Parent (@-)');
+			this.sourceControl.count = changes.length;
+
+			this._resources = new Map(wcResources.map(r => [r.resourceUri.fsPath, r]));
+
+			this.updateInputBox(workingCopy);
+			this.updateStatusBar(workingCopy, operations);
+
+			if (operations[0]?.id !== this.lastOperationId) {
+				this.lastOperationId = operations[0]?.id;
+				this._onDidChange.fire();
+			}
+		} catch (err) {
+			this.logger.error(`Refresh failed for ${this.root}: ${err}`);
+		}
+	}
+
+	/**
+	 * Show @'s description in the input box. Only overwrite the box if the user hasn't typed
+	 * something different from the last description we put there.
+	 */
+	private updateInputBox(workingCopy: JjCommit): void {
+		const description = workingCopy.description.replace(/\n$/, '');
+		const inputBox = this.sourceControl.inputBox;
+		if (this.lastDescription === undefined || inputBox.value === this.lastDescription) {
+			inputBox.value = description;
+		}
+		this.lastDescription = description;
+	}
+
+	private updateStatusBar(workingCopy: JjCommit, operations: JjOperation[]): void {
+		const lastUserOp = operations.find(op => !op.isSnapshot);
+		const undo = this._undoState.undoTarget;
+		this.sourceControl.statusBarCommands = [
+			{
+				command: 'jj.describe',
+				title: `$(git-commit) ${shortId(workingCopy.changeId)}`,
+				tooltip: `@ ${workingCopy.changeId}\n${workingCopy.description || l10n.t('(no description set)')}`,
+				arguments: [this.sourceControl],
+			},
+			...(lastUserOp ? [{
+				command: 'jj.operations.focus',
+				title: `$(history) ${truncate(operationLabel(lastUserOp), 40)}`,
+				tooltip: undo ? l10n.t('Last operation: {0}\nUndo would revert: {1}', operationLabel(lastUserOp), operationLabel(undo.first)) : operationLabel(lastUserOp),
+			}] : []),
+		];
+	}
+
+	dispose(): void {
+		this.disposables = dispose(this.disposables);
+	}
+}
+
+export function shortId(id: string): string {
+	return id.slice(0, 8);
+}
+
+function firstLine(text: string): string {
+	return text.split('\n')[0];
+}
+
+function truncate(text: string, max: number): string {
+	return text.length > max ? text.slice(0, max - 1) + '…' : text;
+}

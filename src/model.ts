@@ -1,0 +1,147 @@
+/*---------------------------------------------------------------------------------------------
+ *  Repository discovery and lifecycle.
+ *
+ *  Follows the shape of microsoft/vscode extensions/git/src/model.ts (open repositories per
+ *  workspace folder, `getRepository(uri)` by longest root, open/close events), much reduced:
+ *  a jj workspace is found by walking up from each workspace folder looking for `.jj/`.
+ *--------------------------------------------------------------------------------------------*/
+
+import * as fs from 'fs';
+import * as path from 'path';
+import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
+import { Jj } from './jj';
+import { Repository } from './repository';
+import { dispose, isDescendant, pathEquals } from './util';
+
+export class Model implements Disposable {
+
+	private _onDidOpenRepository = new EventEmitter<Repository>();
+	readonly onDidOpenRepository: Event<Repository> = this._onDidOpenRepository.event;
+
+	private _onDidCloseRepository = new EventEmitter<Repository>();
+	readonly onDidCloseRepository: Event<Repository> = this._onDidCloseRepository.event;
+
+	private _onDidChangeRepository = new EventEmitter<Repository>();
+	/** A repository observed a new operation. */
+	readonly onDidChangeRepository: Event<Repository> = this._onDidChangeRepository.event;
+
+	private openRepositories: { repository: Repository; disposable: Disposable }[] = [];
+	get repositories(): Repository[] { return this.openRepositories.map(r => r.repository); }
+
+	readonly isInitialized: Promise<void>;
+	private disposables: Disposable[] = [];
+
+	constructor(readonly jj: Jj, private readonly logger: LogOutputChannel, private readonly workspaceState: Memento) {
+		this.disposables.push(workspace.onDidChangeWorkspaceFolders(({ added, removed }) => {
+			for (const folder of removed) {
+				this.closeRepositoriesOutside(folder);
+			}
+			void Promise.all(added.map(f => this.scanFolder(f)));
+		}));
+		this.isInitialized = Promise.all((workspace.workspaceFolders ?? []).map(f => this.scanFolder(f))).then(() => undefined);
+	}
+
+	private async scanFolder(folder: WorkspaceFolder): Promise<void> {
+		const root = findJjRoot(folder.uri.fsPath);
+		if (root) {
+			await this.openRepository(root);
+		}
+	}
+
+	async openRepository(root: string): Promise<void> {
+		if (this.openRepositories.some(r => pathEquals(r.repository.root, root))) {
+			return;
+		}
+
+		this.logger.info(`Opening jj repository at ${root}`);
+		const repository = new Repository(this.jj.open(root), this.logger);
+		const disposable = repository.onDidChange(() => this._onDidChangeRepository.fire(repository));
+		this.openRepositories.push({ repository, disposable });
+		void commands.executeCommand('setContext', 'jj.hasRepository', true);
+
+		await repository.refresh();
+		this._onDidOpenRepository.fire(repository);
+		void this.maybePromptToDisableGit(root);
+	}
+
+	private closeRepositoriesOutside(folder: WorkspaceFolder): void {
+		const remainingFolders = (workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
+		for (const open of [...this.openRepositories]) {
+			const root = open.repository.root;
+			const stillUsed = remainingFolders.some(f => isDescendant(root, f) || isDescendant(f, root));
+			if (isDescendant(root, folder.uri.fsPath) && !stillUsed) {
+				this.openRepositories = this.openRepositories.filter(r => r !== open);
+				open.disposable.dispose();
+				open.repository.dispose();
+				this._onDidCloseRepository.fire(open.repository);
+			}
+		}
+		void commands.executeCommand('setContext', 'jj.hasRepository', this.openRepositories.length > 0);
+	}
+
+	/** The repository containing `uri` (the most deeply nested one, if several do). */
+	getRepository(hint: Uri | string | undefined): Repository | undefined {
+		if (!hint) {
+			return undefined;
+		}
+		const fsPath = typeof hint === 'string' ? hint : hint.fsPath;
+		return this.repositories
+			.filter(r => isDescendant(r.root, fsPath))
+			.sort((a, b) => b.root.length - a.root.length)[0];
+	}
+
+	/**
+	 * In a colocated repo (.jj next to .git), VS Code's Git extension shows the same repo as a
+	 * detached HEAD with confusing state. Offer to turn it off for this workspace.
+	 */
+	private async maybePromptToDisableGit(root: string): Promise<void> {
+		const key = 'jj.colocatedPromptDismissed';
+		const config = workspace.getConfiguration();
+		if (!fs.existsSync(path.join(root, '.git'))
+			|| !config.get<boolean>('jj.promptToDisableGitInColocatedRepos', true)
+			|| config.get<boolean>('git.enabled', true) === false
+			|| this.workspaceState.get<boolean>(key)) {
+			return;
+		}
+
+		const disable = l10n.t('Disable Git for This Workspace');
+		const never = l10n.t("Don't Ask Again");
+		const choice = await window.showInformationMessage(
+			l10n.t('{0} is a colocated jj + git repository. VS Code\'s Git extension will show it as a detached HEAD alongside jj. Disable the Git extension for this workspace?', path.basename(root)),
+			disable, never);
+
+		if (choice === disable) {
+			await config.update('git.enabled', false, ConfigurationTarget.Workspace);
+		} else if (choice === never) {
+			await this.workspaceState.update(key, true);
+		}
+	}
+
+	dispose(): void {
+		for (const { repository, disposable } of this.openRepositories) {
+			disposable.dispose();
+			repository.dispose();
+		}
+		this.openRepositories = [];
+		this.disposables = dispose(this.disposables);
+	}
+}
+
+/** Walk up from `start` looking for a directory containing `.jj/`. */
+export function findJjRoot(start: string): string | undefined {
+	let dir = path.resolve(start);
+	for (; ;) {
+		try {
+			if (fs.statSync(path.join(dir, '.jj')).isDirectory()) {
+				return dir;
+			}
+		} catch {
+			// not here
+		}
+		const parent = path.dirname(dir);
+		if (parent === dir) {
+			return undefined;
+		}
+		dir = parent;
+	}
+}

@@ -1,0 +1,344 @@
+/*---------------------------------------------------------------------------------------------
+ *  jj CLI backend. Deliberately free of `vscode` imports so it can be tested in plain Node.
+ *
+ *  Role-equivalent of microsoft/vscode extensions/git/src/git.ts, but written from scratch:
+ *  all structured data comes from jj templates emitting JSON (`json(...)`), never from
+ *  parsing human-readable output.
+ *--------------------------------------------------------------------------------------------*/
+
+import { spawn } from 'child_process';
+import * as path from 'path';
+
+export interface Logger {
+	trace(message: string): void;
+	info(message: string): void;
+	warn(message: string): void;
+	error(message: string | Error): void;
+}
+
+export class JjError extends Error {
+	constructor(
+		message: string,
+		readonly args: string[],
+		readonly exitCode: number | null,
+		readonly stderr: string,
+	) {
+		super(message);
+	}
+}
+
+export interface JjSignature {
+	name: string;
+	email: string;
+	timestamp: string;
+}
+
+export interface JjCommit {
+	commitId: string;
+	changeId: string;
+	/** Commit ids of the parents. */
+	parents: string[];
+	description: string;
+	author: JjSignature;
+	conflict: boolean;
+	empty: boolean;
+	immutable: boolean;
+	bookmarks: string[];
+}
+
+export type JjFileStatus = 'modified' | 'added' | 'removed' | 'copied' | 'renamed';
+
+export interface JjFileChange {
+	status: JjFileStatus;
+	/** Repo-relative path, using the platform separator. */
+	path: string;
+	/** Repo-relative source path (differs from `path` for renames and copies). */
+	source: string;
+	conflict: boolean;
+}
+
+export interface JjOperation {
+	id: string;
+	parents: string[];
+	description: string;
+	time: { start: string; end: string };
+	isSnapshot: boolean;
+	/** The command line that created the operation, e.g. `jj describe -m foo`. */
+	args?: string;
+}
+
+// --- Templates ------------------------------------------------------------------------------
+// Each record is one line of tab-separated JSON values. `json()` escapes tabs and newlines
+// inside strings, so splitting on '\n' and '\t' is safe.
+
+const COMMIT_TEMPLATE = [
+	'json(self)',
+	'json(self.conflict())',
+	'json(self.empty())',
+	'json(self.immutable())',
+	'json(self.local_bookmarks().map(|b| b.name()))',
+].join(' ++ "\\t" ++ ') + ' ++ "\\n"';
+
+const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + [
+	'json(f.status())',
+	'json(f.path().display())',
+	'json(f.source().path().display())',
+	'json(f.target().conflict())',
+].join(' ++ "\\t" ++ ') + ' ++ "\\n").join("")';
+
+const OPERATION_TEMPLATE = 'json(self) ++ "\\n"';
+
+function lines(stdout: string): string[] {
+	return stdout.split('\n').filter(l => l.length > 0);
+}
+
+export function parseCommits(stdout: string): JjCommit[] {
+	return lines(stdout).map(line => {
+		const [self, conflict, empty, immutable, bookmarks] = line.split('\t').map(v => JSON.parse(v));
+		return {
+			commitId: self.commit_id,
+			changeId: self.change_id,
+			parents: self.parents,
+			description: self.description,
+			author: self.author,
+			conflict, empty, immutable, bookmarks,
+		};
+	});
+}
+
+export function parseFileChanges(stdout: string): JjFileChange[] {
+	return lines(stdout).map(line => {
+		const [status, p, source, conflict] = line.split('\t').map(v => JSON.parse(v));
+		return { status, path: p, source, conflict };
+	});
+}
+
+export function parseOperations(stdout: string): JjOperation[] {
+	return lines(stdout).map(line => {
+		const op = JSON.parse(line);
+		const args: unknown = op.attributes?.args;
+		return {
+			id: op.id,
+			parents: op.parents,
+			description: op.description,
+			time: op.time,
+			isSnapshot: !!op.is_snapshot,
+			args: typeof args === 'string' ? args : undefined,
+		};
+	});
+}
+
+/**
+ * Quote a repo-relative path as a fileset that matches exactly that file, so paths containing
+ * spaces, globs or fileset operators are never misinterpreted.
+ */
+export function fileset(relPath: string): string {
+	const posix = relPath.split(path.sep).join('/');
+	return `root-file:"${posix.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
+}
+
+/** Quote an id for use inside a revset (ids are hex / reverse-hex, but be defensive). */
+function rev(id: string): string {
+	if (!/^[0-9a-z]+$/.test(id) && id !== '@' && id !== '@-') {
+		throw new Error(`Invalid revision id: ${id}`);
+	}
+	return id;
+}
+
+// --- Process execution ----------------------------------------------------------------------
+
+export interface ExecOptions {
+	/** Pass `--ignore-working-copy`: don't snapshot, don't touch files on disk. For read-only queries. */
+	ignoreWorkingCopy?: boolean;
+	/** Return stdout as raw bytes (for file contents). */
+	binary?: boolean;
+}
+
+export interface ExecResult<T extends string | Buffer = string> {
+	stdout: T;
+	stderr: string;
+}
+
+export class Jj {
+
+	/** Global arguments that keep jj non-interactive and machine-friendly. */
+	private static readonly GLOBAL_ARGS = [
+		'--no-pager',
+		'--color=never',
+		// Never block on an editor: if a command unexpectedly needs one, fail fast instead.
+		// TODO: Windows has no `false` binary; use a bundled no-op/fail script there.
+		'--config=ui.editor="false"',
+	];
+
+	constructor(readonly jjPath: string, readonly version: string, private readonly logger: Logger) { }
+
+	static async find(hint: string | null | undefined, logger: Logger): Promise<Jj> {
+		const candidate = hint || 'jj';
+		const { stdout } = await execRaw(candidate, ['--version'], process.cwd(), false);
+		const version = String(stdout).trim().replace(/^jj\s+/, '');
+		logger.info(`Using jj ${version} from ${candidate}`);
+		return new Jj(candidate, version, logger);
+	}
+
+	async exec(cwd: string, args: string[], options: ExecOptions & { binary: true }): Promise<ExecResult<Buffer>>;
+	async exec(cwd: string, args: string[], options?: ExecOptions): Promise<ExecResult<string>>;
+	async exec(cwd: string, args: string[], options: ExecOptions = {}): Promise<ExecResult<string | Buffer>> {
+		const fullArgs = [...Jj.GLOBAL_ARGS, ...(options.ignoreWorkingCopy ? ['--ignore-working-copy'] : []), ...args];
+		const start = Date.now();
+		try {
+			const result = await execRaw(this.jjPath, fullArgs, cwd, !!options.binary);
+			this.logger.trace(`> jj ${args.join(' ')} [${Date.now() - start}ms]`);
+			return result;
+		} catch (err) {
+			this.logger.error(`> jj ${args.join(' ')} [${Date.now() - start}ms] failed: ${(err as JjError).stderr ?? err}`);
+			throw err;
+		}
+	}
+
+	open(root: string): JjRepository {
+		return new JjRepository(this, root);
+	}
+}
+
+function execRaw(file: string, args: string[], cwd: string, binary: boolean): Promise<ExecResult<string | Buffer>> {
+	return new Promise((resolve, reject) => {
+		const child = spawn(file, args, { cwd, env: { ...process.env, JJ_EDITOR: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		const out: Buffer[] = [];
+		const err: Buffer[] = [];
+		child.stdout.on('data', (b: Buffer) => out.push(b));
+		child.stderr.on('data', (b: Buffer) => err.push(b));
+		child.on('error', e => reject(new JjError(`Failed to run ${file}: ${e.message}`, args, null, e.message)));
+		child.on('close', code => {
+			const stdout = Buffer.concat(out);
+			const stderr = Buffer.concat(err).toString('utf8');
+			if (code === 0) {
+				resolve({ stdout: binary ? stdout : stdout.toString('utf8'), stderr });
+			} else {
+				const firstLine = stderr.split('\n').find(l => l.startsWith('Error:')) ?? stderr.split('\n')[0];
+				reject(new JjError(firstLine || `jj exited with code ${code}`, args, code, stderr));
+			}
+		});
+	});
+}
+
+// --- Repository -----------------------------------------------------------------------------
+
+/**
+ * A jj workspace. All commands go through a single queue: running jj commands concurrently
+ * against the same repo creates divergent operations, so even reads are serialized.
+ */
+export class JjRepository {
+
+	private queue: Promise<unknown> = Promise.resolve();
+
+	constructor(private readonly jj: Jj, readonly root: string) { }
+
+	private run<T>(fn: () => Promise<T>): Promise<T> {
+		const result = this.queue.then(fn, fn);
+		this.queue = result.catch(() => undefined);
+		return result;
+	}
+
+	private exec(args: string[], options?: ExecOptions): Promise<string> {
+		return this.run(async () => (await this.jj.exec(this.root, args, options)).stdout);
+	}
+
+	// Queries. Only `getWorkingCopy` snapshots; everything else uses --ignore-working-copy so a
+	// refresh produces at most one snapshot operation.
+
+	async getWorkingCopy(): Promise<JjCommit> {
+		const [commit] = parseCommits(await this.exec(['log', '--no-graph', '-r', '@', '-T', COMMIT_TEMPLATE]));
+		return commit;
+	}
+
+	async getCommits(revset: string): Promise<JjCommit[]> {
+		return parseCommits(await this.exec(['log', '--no-graph', '-r', revset, '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+	}
+
+	async getChanges(revision: string): Promise<JjFileChange[]> {
+		return parseFileChanges(await this.exec(['log', '--no-graph', '-r', rev(revision), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
+	}
+
+	/** Contents of a file at a revision, or undefined if it does not exist there. */
+	async show(revision: string, relPath: string): Promise<Buffer | undefined> {
+		return this.run(async () => {
+			try {
+				const { stdout } = await this.jj.exec(this.root, ['file', 'show', '-r', rev(revision), '--', fileset(relPath)], { ignoreWorkingCopy: true, binary: true });
+				return stdout;
+			} catch (err) {
+				if (err instanceof JjError && err.exitCode !== null) {
+					return undefined;
+				}
+				throw err;
+			}
+		});
+	}
+
+	async getOperations(limit: number): Promise<JjOperation[]> {
+		return parseOperations(await this.exec(['op', 'log', '--no-graph', '-n', String(limit), '-T', OPERATION_TEMPLATE], { ignoreWorkingCopy: true }));
+	}
+
+	async showOperation(id: string): Promise<string> {
+		return this.exec(['op', 'show', '--git', rev(id)], { ignoreWorkingCopy: true });
+	}
+
+	// Mutations. These snapshot first (jj's default), so pending edits are never lost.
+
+	async snapshot(): Promise<void> {
+		await this.exec(['util', 'snapshot']);
+	}
+
+	async describe(revision: string, message: string): Promise<void> {
+		await this.exec(['describe', '-r', rev(revision), '-m', message]);
+	}
+
+	async commit(message: string): Promise<void> {
+		await this.exec(['commit', '-m', message]);
+	}
+
+	async new(): Promise<void> {
+		await this.exec(['new']);
+	}
+
+	/** Discard changes to `paths` in `revision` (restores them from its parents). */
+	async restore(revision: string, paths: string[]): Promise<void> {
+		await this.exec(['restore', '--changes-in', rev(revision), '--', ...paths.map(fileset)]);
+	}
+
+	/**
+	 * Move changes to `paths` from `from` into `into`. `--keep-emptied` and
+	 * `--use-destination-message` keep this non-interactive: no description editor, and the
+	 * source change is never abandoned behind the user's back.
+	 */
+	async squash(from: string, into: string, paths: string[] | undefined): Promise<void> {
+		await this.exec(['squash', '--from', rev(from), '--into', rev(into), '--keep-emptied', '--use-destination-message', ...(paths ? ['--', ...paths.map(fileset)] : [])]);
+	}
+
+	async revertOperation(id: string): Promise<void> {
+		await this.exec(['op', 'revert', rev(id)]);
+	}
+
+	/** `extraArgs` lets undo/redo tag the resulting operation (see undoStack.ts). */
+	async restoreOperation(id: string, extraArgs: string[] = []): Promise<void> {
+		await this.exec([...extraArgs, 'op', 'restore', rev(id)]);
+	}
+
+	/** Make @'s tree identical to `commitId`'s tree (keeps @'s description and parents). */
+	async restoreTreeFrom(commitId: string, extraArgs: string[] = []): Promise<void> {
+		await this.exec([...extraArgs, 'restore', '--from', rev(commitId), '--into', '@']);
+	}
+
+	/** The commit id of @ as of an operation (`undefined` = now, without snapshotting). */
+	async workingCopyCommitAt(operationId: string | undefined): Promise<string> {
+		const at = operationId ? ['--at-op', rev(operationId)] : [];
+		return (await this.exec([...at, 'log', '--no-graph', '-r', '@', '-T', 'commit_id'], { ignoreWorkingCopy: true })).trim();
+	}
+
+	async sameTree(a: string, b: string): Promise<boolean> {
+		if (a === b) {
+			return true;
+		}
+		const diff = await this.exec(['diff', '--summary', '--from', rev(a), '--to', rev(b)], { ignoreWorkingCopy: true });
+		return diff.trim() === '';
+	}
+}
