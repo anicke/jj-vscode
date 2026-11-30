@@ -61,7 +61,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 	context.subscriptions.push(
 		model,
 		changesView,
-		new CommandCenter(model, changesView, logger, userDataDir, descriptionEditor, graphView),
+		new CommandCenter(model, changesView, logger, userDataDir, descriptionEditor, graphView, context.workspaceState),
 		new JjFileSystemProvider(model),
 		new JjDecorationProvider(model),
 		new OperationsView(model),

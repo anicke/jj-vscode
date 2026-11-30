@@ -55,7 +55,10 @@ export class Model implements Disposable {
 
 		this.logger.info(`Opening jj repository at ${root}`);
 		const repository = new Repository(this.jj.open(root), this.logger);
-		const disposable = repository.onDidChange(() => this._onDidChangeRepository.fire(repository));
+		const disposable = Disposable.from(
+			repository.onDidChange(() => this._onDidChangeRepository.fire(repository)),
+			repository.onDidRefresh(() => this.updateContextKeys()),
+		);
 		this.openRepositories.push({ repository, disposable });
 		void commands.executeCommand('setContext', 'jj.hasRepository', true);
 
@@ -77,6 +80,13 @@ export class Model implements Disposable {
 			}
 		}
 		void commands.executeCommand('setContext', 'jj.hasRepository', this.openRepositories.length > 0);
+	}
+
+	/** Context keys for menus: Gerrit mode replaces Push with Upload; review URL enables links. */
+	private updateContextKeys(): void {
+		const repositories = this.repositories;
+		void commands.executeCommand('setContext', 'jj.gerritMode', repositories.some(r => r.gerritMode));
+		void commands.executeCommand('setContext', 'jj.gerritReviewUrl', repositories.some(r => r.gerritMode && !!r.gerrit.reviewUrl));
 	}
 
 	/** The repository containing `uri` (the most deeply nested one, if several do). */

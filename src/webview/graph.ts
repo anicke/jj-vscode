@@ -172,6 +172,7 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	div.title = [
 		`${commit.changeId.slice(0, 12)} ${short(commit.id)}${commit.wc ? '  (@)' : ''}${commit.immutable ? '  immutable' : ''}`,
 		`${commit.author} · ${new Date(commit.timestamp).toLocaleString()}`,
+		...(commit.root ? [] : [`Change-Id: ${commit.gerritChangeId}`]),
 		commit.description || '(no description set)',
 	].join('\n');
 	return div;

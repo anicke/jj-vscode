@@ -21,6 +21,7 @@ export interface GraphCommit {
 	empty: boolean;
 	divergent: boolean;
 	root: boolean;
+	gerritChangeId: string;
 }
 
 export interface GraphFile {

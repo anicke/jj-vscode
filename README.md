@@ -40,6 +40,21 @@ on Linux, macOS and Windows (integration tests on Linux).
 - **Fetch / Push** (SCM and Changes view title bars): `jj git fetch`; push always runs
   `jj git push --dry-run` first and shows exactly what will move (and whether it is a force
   push) before asking.
+- **Gerrit** (`jj gerrit upload`): on when the repository's jj config has `gerrit.*` settings
+  (or `jj.gerrit.enabled`); set it up with **jj: Set Up Gerrit…**. *Upload to Gerrit* then
+  replaces *Push*:
+  - Upload @ (or @- if @ has no description) from the Source Control title bar, or any
+    change(s) from the jj Changes context menu; mutable ancestors go along, as in jj.
+  - Checks every uploaded change has a description, runs a dry run, then asks: **Upload**,
+    **Upload as WIP**, or **Options…** (topic, reviewers, hashtags, WIP/ready/private;
+    remembered per repository).
+  - **Open in Gerrit** (needs `gerrit.review-url`) and the Change-Id in the graph tooltip.
+    Understands both `Change-Id:` and the `Link: <review-url>/id/…` trailer jj writes when a
+    review URL is set.
+  - After a fetch, changes Gerrit has submitted are detected on trunk and you're offered jj's
+    clean-up: `jj rebase -b … -o 'trunk()' --skip-emptied`, which drops the local copies.
+  - Offers to set jj's recommended `templates.commit_trailers` so local commits carry
+    Change-Ids, which avoids divergent changes after submission.
 - **Credentials**: when git needs a username/password, or ssh needs a key passphrase or host
   confirmation, VS Code asks in an input box (`GIT_ASKPASS` / `SSH_ASKPASS`, adapted from the
   git extension's askpass). Disable with `jj.useIntegratedAskPass`. Credential helpers and

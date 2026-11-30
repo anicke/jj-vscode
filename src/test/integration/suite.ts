@@ -259,6 +259,55 @@ test('graph view: state, a drop (rebase message), and webview context-menu comma
 	await waitFor('undo the new and the rebase', () => order().join() === 'g3,g2,g1');
 });
 
+test('gerrit: upload a change, submit it on the server, fetch, clean up the landed copy', async ({ model, graphView }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const jjBin = process.env.JJ_PATH || 'jj';
+	const remote = fs.mkdtempSync(path.join(require('os').tmpdir(), 'jj-vscode-it-gerrit-'));
+	execFileSync('git', ['init', '--quiet', '--bare', remote]);
+	execFileSync('git', ['--git-dir', remote, 'config', 'receive.advertisePushOptions', 'true']);
+	execFileSync(jjBin, ['git', 'remote', 'add', 'origin', remote], { cwd: repository.root });
+	await jj.setRepoConfig('gerrit.default-remote', 'origin');
+	await jj.setRepoConfig('gerrit.default-remote-branch', 'main');
+	await jj.setRepoConfig('gerrit.review-url', 'https://review.example.com');
+
+	// A change on root(), so the upload contains just this change.
+	const [root] = await jj.getCommits('root()');
+	await jj.new([root.changeId]);
+	fs.writeFileSync(path.join(repository.root, 'gerrit.txt'), 'for review\n');
+	await jj.describe('@', 'Change for review');
+	await repository.refresh();
+	assert.ok(repository.gerritMode, 'gerrit.* config turns on Gerrit mode');
+	const change = repository.workingCopy!;
+
+	// Answer the dialogs as a user would.
+	const answers: string[] = [];
+	const original = vscode.window.showInformationMessage;
+	(vscode.window as { showInformationMessage: unknown }).showInformationMessage = async (message: string, ...rest: unknown[]) => {
+		answers.push(message);
+		const items = rest.filter((r): r is string => typeof r === 'string');
+		if (message.startsWith('Upload 1 change to Gerrit (origin → main)')) { return 'Upload'; }
+		if (message.includes('submitted in Gerrit')) { return 'Rebase onto Trunk and Drop Them'; }
+		return items.includes("Don't Ask Again") ? "Don't Ask Again" : undefined;
+	};
+	try {
+		const node = graphView.nodeFromContext({ webviewSection: 'change', repoRoot: repository.root, commitId: change.commitId })!;
+		await commands.executeCommand('jj.change.gerritUpload', node);
+		const uploaded = execFileSync('git', ['--git-dir', remote, 'log', '-1', '--format=%s|%(trailers:key=Link,valueonly)', 'refs/for/main']).toString().trim();
+		assert.equal(uploaded, `Change for review|https://review.example.com/id/${change.gerritChangeId}`);
+
+		// Gerrit submits it: the uploaded commit becomes main on the server.
+		execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', 'refs/for/main']);
+		await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+		await waitFor('submitted change cleaned up', () =>
+			!repository.log.some(c => c.changeId === change.changeId && !c.immutable), 20000);
+		assert.ok(answers.some(a => a.includes('submitted in Gerrit')), `asked about cleanup: ${JSON.stringify(answers)}`);
+		assert.equal(fs.readFileSync(path.join(repository.root, 'gerrit.txt'), 'utf8'), 'for review\n', 'content is on trunk');
+	} finally {
+		(vscode.window as { showInformationMessage: unknown }).showInformationMessage = original;
+	}
+});
+
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
 	await commands.executeCommand('jj.graph.focus');
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);

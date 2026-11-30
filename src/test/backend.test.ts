@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
+import { changeIdFromTrailers, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 
@@ -472,4 +472,114 @@ test('parentTreeFile: the auto-merged parents base of a merge commit', async () 
 	assert.equal((await repo.parentTreeFile(wc.commitId, 'g.txt'))?.toString(), 'G\n');
 	// Added in @: no base.
 	assert.equal(await repo.parentTreeFile(wc.commitId, 'new.txt'), undefined);
+});
+
+// --- Gerrit -----------------------------------------------------------------------------------
+
+test('changeIdFromTrailers: Change-Id and Link forms', () => {
+	const id = 'I91e2e637a34ef4f3579fef741dd206076a6a6964';
+	assert.equal(changeIdFromTrailers([`Change-Id: ${id}`]), id);
+	assert.equal(changeIdFromTrailers(['Signed-off-by: x', `Link: https://review.example.com/id/${id}`]), id);
+	assert.equal(changeIdFromTrailers(['Link: https://example.com/docs']), undefined);
+	assert.equal(changeIdFromTrailers([]), undefined);
+});
+
+test('gerritUploadArgs', () => {
+	assert.deepEqual(gerritUploadArgs({ revisions: ['x'], remote: 'gerrit', remoteBranch: 'main', topic: ' t ', reviewers: ['a@x', ' '], hashtags: ['h'], wip: true }, true),
+		['gerrit', 'upload', '-r', 'x', '--remote', 'gerrit', '--remote-branch', 'main', '--topic', 't', '--reviewer', 'a@x', '--hashtag', 'h', '--wip', '--dry-run']);
+	assert.deepEqual(gerritUploadArgs({}, false), ['gerrit', 'upload']);
+});
+
+async function gerritRepo() {
+	const { root, repo, jj } = await makeRepo();
+	const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-gerrit-'));
+	execFileSync('git', ['init', '--quiet', '--bare', remote]);
+	// Gerrit takes topic/reviewers/WIP as push options; a plain git server must opt in.
+	execFileSync('git', ['--git-dir', remote, 'config', 'receive.advertisePushOptions', 'true']);
+	await jj.exec(root, ['git', 'remote', 'add', 'origin', remote]);
+	write(root, 'base.txt', 'base\n');
+	await repo.commit('base');
+	await repo.setBookmark('main', '@-');
+	await repo.gitPush({ bookmarks: ['main'] }, false);
+	return { root, repo, jj, remote };
+}
+
+const remoteRef = (remote: string, ref: string) => {
+	try {
+		return execFileSync('git', ['--git-dir', remote, 'rev-parse', '--verify', '-q', ref]).toString().trim();
+	} catch {
+		return undefined;
+	}
+};
+
+test('gerrit: config, Change-Ids, dry run, upload with options', async () => {
+	const { root, repo, remote } = await gerritRepo();
+	assert.deepEqual(await repo.getGerritConfig(), { defaultRemote: undefined, defaultRemoteBranch: undefined, reviewUrl: undefined, commitTrailers: undefined });
+	await repo.setRepoConfig('gerrit.default-remote', 'origin');
+	await repo.setRepoConfig('gerrit.default-remote-branch', 'main');
+	await repo.setRepoConfig('gerrit.review-url', 'https://review.example.com/');
+	assert.deepEqual(await repo.getGerritConfig(), { defaultRemote: 'origin', defaultRemoteBranch: 'main', reviewUrl: 'https://review.example.com', commitTrailers: undefined });
+	assert.deepEqual(await repo.gitRemotes().then(r => r.map(x => x.name)), ['origin']);
+
+	write(root, 'b.txt', 'b\n');
+	await repo.commit('Add b');
+	write(root, 'c.txt', 'c\n');
+	await repo.describe('@', 'Add c');
+	const [b] = await repo.getCommits('description(exact:"Add b\n")');
+	const [c] = await repo.getCommits('@');
+	assert.match(c.gerritChangeId, /^I[0-9a-f]{40}$/);
+	assert.equal(c.hasChangeIdTrailer, false);
+
+	const report = await repo.gerritUpload({ revisions: ['@'] }, true);
+	assert.match(report, /Would push/);
+	assert.equal(remoteRef(remote, 'refs/for/main'), undefined, 'dry run pushed nothing');
+
+	await repo.gerritUpload({ revisions: ['@'], topic: 'my-topic', reviewers: ['r@example.com'], wip: true }, false);
+	// With gerrit.review-url set, jj writes `Link: <url>/id/<Change-Id>` instead of `Change-Id:`.
+	const uploaded = execFileSync('git', ['--git-dir', remote, 'log', '--format=%(trailers:key=Link,valueonly)', '-2', 'refs/for/main']).toString().split('\n').map(s => s.trim()).filter(Boolean);
+	assert.deepEqual(uploaded, [`https://review.example.com/id/${c.gerritChangeId}`, `https://review.example.com/id/${b.gerritChangeId}`], 'one review per change, with the Change-Ids we show');
+
+	// No description → jj refuses (the extension checks this before uploading).
+	await repo.new();
+	write(root, 'd.txt', 'd\n');
+	await assert.rejects(repo.gerritUpload({ revisions: ['@'] }, true), /no description/);
+});
+
+test('gerrit: local Change-Id trailers via templates.commit_trailers', async () => {
+	const { root, repo } = await gerritRepo();
+	await repo.setRepoConfig('templates.commit_trailers', GERRIT_COMMIT_TRAILERS);
+	assert.equal((await repo.getGerritConfig()).commitTrailers, GERRIT_COMMIT_TRAILERS);
+	write(root, 'x.txt', 'x\n');
+	await repo.commit('Add x');
+	const [x] = await repo.getCommits('@-');
+	assert.equal(x.hasChangeIdTrailer, true);
+	assert.match(x.description, new RegExp(`Change-Id: ${x.gerritChangeId}`));
+});
+
+for (const reviewUrl of [undefined, 'https://review.example.com']) test(`gerrit: a submitted change is detected after fetch and cleaned up (${reviewUrl ? 'Link' : 'Change-Id'} trailers)`, async () => {
+	const { root, repo, remote } = await gerritRepo();
+	if (reviewUrl) {
+		await repo.setRepoConfig('gerrit.review-url', reviewUrl);
+	}
+	write(root, 'b.txt', 'b\n');
+	await repo.commit('Add b');
+	write(root, 'c.txt', 'c\n');
+	await repo.commit('Add c');                      // @ is now an empty change on top
+	await repo.gerritUpload({ revisions: ['@-'], remote: 'origin', remoteBranch: 'main' }, false);
+
+	// "Submit" in Gerrit: the uploaded commits (with Change-Id trailers) become main.
+	execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', remoteRef(remote, 'refs/for/main')!]);
+	await repo.gitFetch();
+
+	const landed = await repo.landedChanges();
+	assert.deepEqual(landed.map(c => c.description).sort(), ['Add b\n', 'Add c\n']);
+
+	await repo.rebaseOntoTrunkSkippingEmptied(landed.map(ref));
+	assert.deepEqual(await repo.landedChanges(), []);
+	const mutable = await repo.getCommits('mutable() & ~empty()');
+	assert.deepEqual(mutable, [], 'local copies were abandoned');
+	const [wc] = await repo.getCommits('@');
+	const [trunk] = await repo.getCommits('trunk()');
+	assert.deepEqual(wc.parents, [trunk.commitId], '@ now sits on the new trunk');
+	assert.equal(read(root, 'c.txt'), 'c\n');
 });

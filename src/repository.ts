@@ -14,7 +14,7 @@ import {
 	ThemeColor, Uri, workspace, l10n,
 } from 'vscode';
 import { debounce, throttle } from './decorators';
-import { JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository } from './jj';
+import { GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository } from './jj';
 import { baseRev, toJjUri } from './uri';
 import { anyEvent, dispose, filterEvent, isDescendant } from './util';
 import { computeUndoState, operationLabel, UndoState } from './undoStack';
@@ -104,6 +104,20 @@ export class Repository implements Disposable {
 
 	private _parents: JjCommit[] = [];
 	get parents(): JjCommit[] { return this._parents; }
+
+	private _onDidRefresh = new EventEmitter<void>();
+	/** Fires after every successful refresh (state such as config may change without an operation). */
+	readonly onDidRefresh: Event<void> = this._onDidRefresh.event;
+
+	private _gerrit: GerritConfig = {};
+	get gerrit(): GerritConfig { return this._gerrit; }
+
+	/** Gerrit mode: `jj.gerrit.enabled` on, or auto and the repo has `gerrit.*` config. */
+	get gerritMode(): boolean {
+		const setting = workspace.getConfiguration('jj', Uri.file(this.root)).get<'auto' | 'on' | 'off'>('gerrit.enabled', 'auto');
+		const g = this._gerrit;
+		return setting === 'on' || (setting === 'auto' && !!(g.defaultRemote || g.defaultRemoteBranch || g.reviewUrl));
+	}
 
 	private _log: JjCommit[] = [];
 	/** Changes shown in the jj Changes view, in `jj log` order. */
@@ -215,6 +229,7 @@ export class Repository implements Disposable {
 			const parentChanges = showParent ? await this.jj.getChanges(parents[0].commitId) : [];
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
+			this._gerrit = await this.jj.getGerritConfig().catch(() => ({}));
 
 			this._workingCopy = workingCopy;
 			this._parents = parents;
@@ -243,6 +258,7 @@ export class Repository implements Disposable {
 				this.lastOperationId = operations[0]?.id;
 				this._onDidChange.fire();
 			}
+			this._onDidRefresh.fire();
 		} catch (err) {
 			this.logger.error(`Refresh failed for ${this.root}: ${err}`);
 		}

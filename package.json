@@ -279,6 +279,34 @@
 				"command": "jj.change.rebaseDirect",
 				"title": "Rebase",
 				"category": "jj"
+			},
+			{
+				"command": "jj.gerrit.upload",
+				"title": "Upload to Gerrit",
+				"category": "jj",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "jj.change.gerritUpload",
+				"title": "Upload to Gerrit",
+				"category": "jj",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "jj.change.openInGerrit",
+				"title": "Open in Gerrit",
+				"category": "jj",
+				"icon": "$(link-external)"
+			},
+			{
+				"command": "jj.gerrit.setup",
+				"title": "Set Up Gerrit…",
+				"category": "jj"
+			},
+			{
+				"command": "jj.gerrit.cleanupLanded",
+				"title": "Clean Up Changes Submitted in Gerrit",
+				"category": "jj"
 			}
 		],
 		"views": {
@@ -418,6 +446,26 @@
 				{
 					"command": "jj.change.rebaseDirect",
 					"when": "false"
+				},
+				{
+					"command": "jj.gerrit.upload",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.gerrit.setup",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.gerrit.cleanupLanded",
+					"when": "jj.gerritMode"
+				},
+				{
+					"command": "jj.change.gerritUpload",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.openInGerrit",
+					"when": "false"
 				}
 			],
 			"scm/title": [
@@ -464,7 +512,12 @@
 				{
 					"command": "jj.git.push",
 					"group": "2_remote@2",
-					"when": "scmProvider == jj"
+					"when": "scmProvider == jj && !jj.gerritMode"
+				},
+				{
+					"command": "jj.gerrit.upload",
+					"group": "2_remote@2",
+					"when": "scmProvider == jj && jj.gerritMode"
 				}
 			],
 			"scm/resourceGroup/context": [
@@ -555,7 +608,7 @@
 				{
 					"command": "jj.git.push",
 					"group": "navigation@4",
-					"when": "view == jj.changes"
+					"when": "view == jj.changes && !jj.gerritMode"
 				},
 				{
 					"command": "jj.undo",
@@ -575,12 +628,22 @@
 				{
 					"command": "jj.git.push",
 					"group": "navigation@4",
-					"when": "view == jj.graph"
+					"when": "view == jj.graph && !jj.gerritMode"
 				},
 				{
 					"command": "jj.changes.refresh",
 					"group": "navigation@5",
 					"when": "view == jj.graph"
+				},
+				{
+					"command": "jj.gerrit.upload",
+					"group": "navigation@4",
+					"when": "view == jj.graph && jj.gerritMode"
+				},
+				{
+					"command": "jj.gerrit.upload",
+					"group": "navigation@4",
+					"when": "view == jj.changes && jj.gerritMode"
 				}
 			],
 			"view/item/context": [
@@ -667,7 +730,7 @@
 				{
 					"command": "jj.change.push",
 					"group": "4_bookmark@3",
-					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+					"when": "view == jj.changes && viewItem =~ /^change mutable/ && !jj.gerritMode"
 				},
 				{
 					"command": "jj.change.resolve",
@@ -678,6 +741,16 @@
 					"command": "jj.change.resolve",
 					"group": "2_rewrite@0",
 					"when": "view == jj.changes && viewItem =~ /\\bconflict\\b/"
+				},
+				{
+					"command": "jj.change.gerritUpload",
+					"group": "4_bookmark@3",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/ && jj.gerritMode"
+				},
+				{
+					"command": "jj.change.openInGerrit",
+					"group": "9_copy@0",
+					"when": "view == jj.changes && viewItem =~ /^change/ && jj.gerritReviewUrl"
 				}
 			],
 			"editor/context": [
@@ -761,12 +834,22 @@
 				{
 					"command": "jj.change.push",
 					"group": "4_bookmark@3",
-					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && !jj.gerritMode"
 				},
 				{
 					"command": "jj.change.copyId",
 					"group": "9_copy@1",
 					"when": "webviewId == 'jj.graph' && webviewSection == 'change'"
+				},
+				{
+					"command": "jj.change.gerritUpload",
+					"group": "4_bookmark@3",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && jj.gerritMode"
+				},
+				{
+					"command": "jj.change.openInGerrit",
+					"group": "9_copy@0",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && !root && jj.gerritReviewUrl"
 				}
 			]
 		},
@@ -891,6 +974,21 @@
 						"A plain tree list (native tree view)."
 					],
 					"description": "How the jj Changes view is shown."
+				},
+				"jj.gerrit.enabled": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"on",
+						"off"
+					],
+					"default": "auto",
+					"enumDescriptions": [
+						"On when the repository's jj config has gerrit.* settings.",
+						"Always use Gerrit actions.",
+						"Never use Gerrit actions."
+					],
+					"markdownDescription": "Gerrit mode: *Upload to Gerrit* (`jj gerrit upload`) replaces *Push*, and changes submitted in Gerrit are offered for clean-up after a fetch. Configure with **jj: Set Up Gerrit…**."
 				}
 			}
 		},

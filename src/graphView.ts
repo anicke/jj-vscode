@@ -187,5 +187,6 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 		empty: c.empty,
 		divergent: c.divergent,
 		root: c.root,
+		gerritChangeId: c.gerritChangeId,
 	};
 }

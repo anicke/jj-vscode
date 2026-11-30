@@ -55,6 +55,13 @@ export interface JjCommit {
 	currentWorkingCopy: boolean;
 	divergent: boolean;
 	root: boolean;
+	/**
+	 * The Gerrit Change-Id this change has or would get on upload: its own `Change-Id:` trailer
+	 * if present, else the one `jj gerrit upload` derives from the change id.
+	 */
+	gerritChangeId: string;
+	/** Whether the description itself carries a Change-Id trailer. */
+	hasChangeIdTrailer: boolean;
 }
 
 /** How to refer to a commit in a command: its change id, unless that is ambiguous. */
@@ -109,6 +116,8 @@ const COMMIT_TEMPLATE = [
 	'json(self.root())',
 	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.synced(), "", "*"))))',
 	'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))',
+	'json(stringify(format_gerrit_change_id_trailer(self)))',
+	'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value())))',
 ].join(' ++ "\\t" ++ ') + ' ++ "\\n"';
 
 const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + [
@@ -126,7 +135,8 @@ function lines(stdout: string): string[] {
 
 export function parseCommits(stdout: string): JjCommit[] {
 	return lines(stdout).map(line => {
-		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks] = line.split('\t').map(v => JSON.parse(v));
+		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks, derivedChangeId, changeIdTrailers] = line.split('\t').map(v => JSON.parse(v));
+		const trailer = changeIdFromTrailers(changeIdTrailers as string[]);
 		return {
 			commitId: self.commit_id,
 			changeId: self.change_id,
@@ -134,8 +144,24 @@ export function parseCommits(stdout: string): JjCommit[] {
 			description: self.description,
 			author: self.author,
 			conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks,
+			gerritChangeId: trailer || String(derivedChangeId).replace(/^Change-Id:\s*/, '').trim(),
+			hasChangeIdTrailer: !!trailer,
 		};
 	});
+}
+
+/**
+ * The Gerrit Change-Id in a commit's trailers: `Change-Id: I…`, or, when `gerrit.review-url` is
+ * set, jj writes `Link: <review-url>/id/I…` instead. `trailers` are "Key: value" strings.
+ */
+export function changeIdFromTrailers(trailers: string[]): string | undefined {
+	for (const t of trailers) {
+		const m = /^Change-Id:\s*(I[0-9a-f]{40})\s*$/.exec(t) ?? /^Link:\s*\S*\/id\/(I[0-9a-f]{40})\/?\s*$/.exec(t);
+		if (m) {
+			return m[1];
+		}
+	}
+	return undefined;
 }
 
 export function parseFileChanges(stdout: string): JjFileChange[] {
@@ -200,6 +226,52 @@ export function parsePushOutput(stderr: string): PushPlan {
 		}
 	}
 	return { changes, notes };
+}
+
+export interface GerritConfig {
+	defaultRemote?: string;
+	defaultRemoteBranch?: string;
+	reviewUrl?: string;
+	/** `templates.commit_trailers`, which adds Change-Id trailers to local commits if set up. */
+	commitTrailers?: string;
+}
+
+/** jj's documented template for adding Change-Id trailers to local commits (docs: Gerrit). */
+export const GERRIT_COMMIT_TRAILERS = 'if(!trailers.contains_key("Change-Id"), format_gerrit_change_id_trailer(self))';
+
+export interface GerritUploadOptions {
+	/** Revsets; mutable ancestors are uploaded too. Undefined: jj's default (@, or @- if @ has no description). */
+	revisions?: string[];
+	remote?: string;
+	remoteBranch?: string;
+	topic?: string;
+	reviewers?: string[];
+	cc?: string[];
+	hashtags?: string[];
+	labels?: string[];
+	wip?: boolean;
+	ready?: boolean;
+	private?: boolean;
+	message?: string;
+}
+
+export function gerritUploadArgs(o: GerritUploadOptions, dryRun: boolean): string[] {
+	const many = (flag: string, values: string[] | undefined) => (values ?? []).filter(v => v.trim()).flatMap(v => [flag, v.trim()]);
+	return ['gerrit', 'upload',
+		...(o.revisions ?? []).flatMap(r => ['-r', r]),
+		...(o.remote ? ['--remote', o.remote] : []),
+		...(o.remoteBranch ? ['--remote-branch', o.remoteBranch] : []),
+		...(o.topic?.trim() ? ['--topic', o.topic.trim()] : []),
+		...many('--reviewer', o.reviewers),
+		...many('--cc', o.cc),
+		...many('--hashtag', o.hashtags),
+		...many('--label', o.labels),
+		...(o.wip ? ['--wip'] : []),
+		...(o.ready ? ['--ready'] : []),
+		...(o.private ? ['--private'] : []),
+		...(o.message ? ['--message', o.message] : []),
+		...(dryRun ? ['--dry-run'] : []),
+	];
 }
 
 /** What to push: nothing given = jj's default (tracked bookmarks between the remote and @). */
@@ -585,6 +657,64 @@ export class JjRepository {
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
+	}
+
+	// --- Gerrit ---------------------------------------------------------------------------------
+
+	async getGerritConfig(): Promise<GerritConfig> {
+		const out = await this.exec(['config', 'list', '-T', 'name ++ "\\t" ++ json(value) ++ "\\n"'], { ignoreWorkingCopy: true });
+		const values = new Map(lines(out).map(l => {
+			const tab = l.indexOf('\t');
+			return [l.slice(0, tab), JSON.parse(l.slice(tab + 1))] as [string, unknown];
+		}));
+		const str = (k: string) => typeof values.get(k) === 'string' && (values.get(k) as string).trim() ? (values.get(k) as string).trim() : undefined;
+		return {
+			defaultRemote: str('gerrit.default-remote'),
+			defaultRemoteBranch: str('gerrit.default-remote-branch'),
+			reviewUrl: str('gerrit.review-url')?.replace(/\/+$/, ''),
+			commitTrailers: str('templates.commit_trailers'),
+		};
+	}
+
+	async setRepoConfig(name: string, value: string): Promise<void> {
+		await this.exec(['config', 'set', '--repo', name, value], { ignoreWorkingCopy: true });
+	}
+
+	async gitRemotes(): Promise<{ name: string; url: string }[]> {
+		const out = await this.exec(['git', 'remote', 'list'], { ignoreWorkingCopy: true });
+		return lines(out).map(l => {
+			const [name, ...url] = l.split(' ');
+			return { name, url: url.join(' ') };
+		});
+	}
+
+	/** Returns jj's report (stderr): "Would push …" / "Pushing …" lines and notes. */
+	async gerritUpload(options: GerritUploadOptions, dryRun: boolean): Promise<string> {
+		return this.run(async () => (await this.jj.exec(this.root, gerritUploadArgs(options, dryRun), { env: this.jj.gitEnv() })).stderr);
+	}
+
+	/**
+	 * Local (mutable) changes whose Change-Id is already on trunk: i.e. they were submitted in
+	 * Gerrit and fetched back, typically as a different commit (Gerrit adds the trailer or
+	 * rebases), which leaves the local copy behind or divergent.
+	 */
+	async landedChanges(searchDepth = 2000): Promise<JjCommit[]> {
+		const local = await this.getCommits('mutable() & ~empty()');
+		if (local.length === 0) {
+			return [];
+		}
+		const out = await this.exec(['log', '--no-graph', '-r', `ancestors(trunk(), ${searchDepth}) & ~mutable()`,
+			'-T', 'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value()))) ++ "\\n"'], { ignoreWorkingCopy: true });
+		const onTrunk = new Set(lines(out).map(l => changeIdFromTrailers(JSON.parse(l))).filter((x): x is string => !!x));
+		return local.filter(c => onTrunk.has(c.gerritChangeId));
+	}
+
+	/**
+	 * jj's recommended cleanup after changes land: move their branches onto trunk; the local
+	 * copies become empty (their content is in trunk) and `--skip-emptied` abandons them.
+	 */
+	async rebaseOntoTrunkSkippingEmptied(branches: string[]): Promise<void> {
+		await this.exec(['rebase', ...branches.flatMap(b => ['-b', rev(b)]), '-o', 'trunk()', '--skip-emptied']);
 	}
 
 	async revertOperation(id: string): Promise<void> {
