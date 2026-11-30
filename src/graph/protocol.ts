@@ -34,7 +34,6 @@ export type ToWebview =
 	| {
 		type: 'state';
 		repoRoot: string;
-		repoName: string;
 		repositories: { root: string; name: string }[];
 		commits: GraphCommit[];
 		/** Change ids to flash briefly (e.g. just rebased). */

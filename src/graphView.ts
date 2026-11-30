@@ -12,7 +12,7 @@ import { FromWebview, GraphCommit, ToWebview } from './graph/protocol';
 import { JjCommit } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
-import { dispose } from './util';
+import { dispose, firstLine } from './util';
 
 export class GraphView implements WebviewViewProvider, Disposable {
 
@@ -63,11 +63,7 @@ export class GraphView implements WebviewViewProvider, Disposable {
 
 	/** Changes for a command invoked from the graph: the selection if `node` is part of it. */
 	selectionFor(node: ChangeNode): ChangeNode[] {
-		const repository = node.repository;
-		const selected = this.selected
-			.map(id => repository.log.find(c => c.commitId === id))
-			.filter((c): c is JjCommit => !!c)
-			.map(c => new ChangeNode(repository, c, 'graph'));
+		const selected = this.selected.map(id => nodeFor(node.repository, id)).filter((n): n is ChangeNode => !!n);
 		return selected.some(n => n.commit.commitId === node.commit.commitId) ? selected : [node];
 	}
 
@@ -77,17 +73,12 @@ export class GraphView implements WebviewViewProvider, Disposable {
 			return undefined;
 		}
 		const { repoRoot, commitId } = arg as { repoRoot: string; commitId: string };
-		const repository = this.model.repositories.find(r => r.root === repoRoot);
-		const commit = repository?.log.find(c => c.commitId === commitId);
-		return repository && commit ? new ChangeNode(repository, commit, 'graph') : undefined;
+		return nodeFor(this.model.repositories.find(r => r.root === repoRoot), commitId);
 	}
 
 	async handleMessage(msg: FromWebview): Promise<void> {
 		const repository = this.repository;
-		const node = (id: string) => {
-			const commit = repository?.log.find(c => c.commitId === id);
-			return repository && commit ? new ChangeNode(repository, commit, 'graph') : undefined;
-		};
+		const node = (id: string) => nodeFor(repository, id);
 		switch (msg.type) {
 			case 'ready':
 				this.scriptLoaded = true;
@@ -156,7 +147,6 @@ export class GraphView implements WebviewViewProvider, Disposable {
 		return {
 			type: 'state',
 			repoRoot: repository?.root ?? '',
-			repoName: repository ? path.basename(repository.root) : '',
 			repositories: this.model.repositories.map(r => ({ root: r.root, name: path.basename(r.root) })),
 			commits: (repository?.log ?? []).map(toGraphCommit),
 			highlight,
@@ -178,12 +168,18 @@ export class GraphView implements WebviewViewProvider, Disposable {
 	}
 }
 
+/** The commit `commitId` from a repository's log, as a graph ChangeNode. */
+function nodeFor(repository: Repository | undefined, commitId: string): ChangeNode | undefined {
+	const commit = repository?.log.find(c => c.commitId === commitId);
+	return repository && commit ? new ChangeNode(repository, commit, 'graph') : undefined;
+}
+
 function toGraphCommit(c: JjCommit): GraphCommit {
 	return {
 		id: c.commitId,
 		changeId: c.changeId,
 		parents: c.parents,
-		description: c.description.split('\n')[0],
+		description: firstLine(c.description),
 		author: c.author.name,
 		timestamp: c.author.timestamp,
 		bookmarks: c.bookmarkLabels,
