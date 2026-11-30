@@ -2,135 +2,133 @@
 
 [![CI](https://github.com/anicke/jj-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/anicke/jj-vscode/actions/workflows/ci.yml)
 
-Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
+Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code: the Source Control view,
+a commit graph you can rebase by drag and drop, undo that keeps your edits, the merge editor
+for conflicts, and Gerrit uploads.
 
-Status: **Phases 1 and 2 done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`). CI tests jj 0.44.0 and the latest release
-on Linux, macOS and Windows (integration tests on Linux).
+**Requirements:** jj 0.44 or newer on `PATH` (or set `jj.path`). Works with colocated jj + git
+repositories. Tested on Linux, macOS and Windows against jj 0.44 and the latest release.
 
-## What works
+## Working copy
 
-- **Source Control view**: groups for *Conflicts*, *Working Copy (@)* and *Parent (@-)*.
-  The input box edits @'s description (Ctrl+Enter = `jj describe`); title bar has
-  Commit (`jj commit`), New (`jj new`), Undo, Redo, Refresh.
-- Per-file: open diff, discard (`jj restore --changes-in`), move to parent / back
-  (`jj squash --from/--into`, always non-interactive: `--keep-emptied --use-destination-message`).
-- Quick diff gutters and diff editors via a read-only `jj:` file system (`jj file show`).
-  For merge changes the base is the auto-merged parents tree (what `jj diff` compares against).
-- **Move selected lines to the parent** (jj's answer to "stage selected ranges"): editor
-  context menu, or the ↓ button on a hunk in the quick diff peek. Runs `jj squash -i` with a
-  tiny on-the-fly diff-editor tool, so only those lines move into @-; the file on disk is not
-  touched. **Discard Selected Line Changes** reverts lines in the editor to the parent's
-  version (a normal editor edit, so Ctrl+Z works).
-- Explorer decorations (M/A/D/R/C/!).
-- **jj Changes view**: `jj log` (your `revsets.log`, or `jj.log.revset`) drawn as a graph
-  (lanes, merges, forks; ◆ immutable, ◉ @, ✕ conflict), with bookmarks, remote bookmarks and
-  conflict/divergent badges. Changes expand to their files; click a file for its diff.
-  - **Drag and drop to rebase**: drop *on* a change to rebase onto it, *above* it to insert
-    after it, *below* it to insert before it. No modifier moves the change with its
-    descendants (`-s`), **Alt** moves only that change (`-r`), **Shift** the whole branch
-    (`-b`). While dragging, the exact `jj rebase` command follows the cursor and a preview
-    panel shows the predicted graph (the prediction is tested against real jj).
-  - Multi-select with Ctrl/Shift-click; drag several at once.
-  - Keyboard: ↑/↓, Enter/→/← to expand, **Alt+↑/↓** to reorder within a stack, Ctrl+Z / Ctrl+Shift+Z.
-  - Right-click: New on top (multi-select = merge), Edit, Describe… (full multi-line
-    description in an editor tab), Rebase onto…, Squash into parent, Move up/down, Abandon,
-    Resolve Conflicts…, Set/Delete Bookmark, Push, Copy change ID.
-  - After a rebase, moved changes flash, and a notification reports new conflicts with Undo.
-  - `"jj.changesView": "list"` switches to a plain tree list instead.
-- **Fetch / Push** (SCM and Changes view title bars): `jj git fetch`; push always runs
-  `jj git push --dry-run` first and shows exactly what will move (and whether it is a force
-  push) before asking.
-- **Gerrit** (`jj gerrit upload`): on when the repository's jj config has `gerrit.*` settings
-  (or `jj.gerrit.enabled`); set it up with **jj: Set Up Gerrit…**. *Upload to Gerrit* then
-  replaces *Push*:
-  - Upload @ (or @- if @ has no description) from the Source Control title bar, or any
-    change(s) from the jj Changes context menu; mutable ancestors go along, as in jj.
-  - Checks every uploaded change has a description, runs a dry run, then asks: **Upload**,
-    **Upload as WIP**, or **Options…** (topic, reviewers, hashtags, WIP/ready/private;
-    remembered per repository).
-  - **Open in Gerrit** (needs `gerrit.review-url`) and the Change-Id in the graph tooltip.
-    Understands both `Change-Id:` and the `Link: <review-url>/id/…` trailer jj writes when a
-    review URL is set.
-  - After a fetch, changes Gerrit has submitted are detected on trunk and you're offered jj's
-    clean-up: `jj rebase -b … -o 'trunk()' --skip-emptied`, which drops the local copies.
-  - Offers to set jj's recommended `templates.commit_trailers` so local commits carry
-    Change-Ids, which avoids divergent changes after submission.
-- **Credentials**: when git needs a username/password, or ssh needs a key passphrase or host
-  confirmation, VS Code asks in an input box (`GIT_ASKPASS` / `SSH_ASKPASS`, adapted from the
-  git extension's askpass). Disable with `jj.useIntegratedAskPass`. Credential helpers and
-  ssh-agent keep working as usual.
-- **Conflicts**: conflicted files in @ open in VS Code's 3-way merge editor
-  (`jj resolve` with an on-the-fly merge tool that runs `code --wait --merge`). Closing the
-  editor without completing the merge keeps the conflict; the progress notification can cancel a
-  resolve whose editor never appeared. VS Code installed from a tarball (no setuid
-  `chrome-sandbox`) needs `"jj.mergeEditor.cliArgs": ["--no-sandbox"]`. For a conflicted change elsewhere,
-  "Resolve Conflicts…" runs `jj new <change>` so you resolve on top of it (the jj way).
-- **jj Operations view**: the op log, with undo/redo state; per-op "Undo this operation"
-  (`jj op revert`), "Restore to here" (`jj op restore`), and click to `jj op show`.
-- **Undo / Redo** (Ctrl+Z / Ctrl+Shift+Z in the SCM and Operations views). These keep
-  working-copy edits made since the action; see `src/undoStack.ts` for why this is not
-  `jj undo`.
-- Colocated jj+git repos: offers to disable the built-in Git extension for the workspace.
+The **Source Control** view shows the working-copy change (@) and its parent (@-):
+
+- **Working Copy (@)** and **Parent (@-)** list changed files; **Conflicts** lists conflicted ones.
+  Click a file for its diff; gutters show changes against @-.
+- The input box is @'s description: **Ctrl+Enter** runs `jj describe`
+  (or `jj commit`, see `jj.inputBox.acceptAction`). Title bar: **✓** commit, **+** new, undo, redo.
+- Per file: **↓** moves it into the parent (`jj squash`), **↑** moves it back, **discard**
+  restores it (`jj restore`). On the *Working Copy* header, **↓** squashes everything into @-.
+- **Move selected lines to the parent**: select lines in the editor → right-click, or use the
+  **↓** on a hunk in the gutter diff peek. Only those lines move into @- (like `jj squash -i`);
+  the file on disk is untouched. *Discard Selected Line Changes* reverts lines instead.
+- Files changed in @ are marked in the Explorer (M/A/D/R/C, ! for conflicts).
+
+## jj Changes: the graph
+
+The **jj Changes** view draws `jj log` (your `revsets.log`, or `jj.log.revset`) as a graph:
+lanes for branches and merges, ◆ immutable, ◉ @, ✕ conflict, plus bookmarks, remote bookmarks
+and divergence. Expand a change to see its files; click a file for its diff.
+
+**Drag and drop to rebase.** Drop a change *on* another to rebase onto it, *above* it to insert
+after it, *below* it to insert before it.
+
+| While dropping | Moves | jj |
+|---|---|---|
+| (no modifier) | the change and its descendants | `rebase -s` |
+| **Alt** | only that change | `rebase -r` |
+| **Shift** | its whole branch | `rebase -b` |
+
+While dragging, the exact `jj rebase` command follows the cursor and a preview panel shows the
+resulting graph. Afterwards the moved changes flash, and you're told about new conflicts, with
+**Undo**.
+
+Select several changes with Ctrl/Shift-click. **Alt+↑/↓** moves a change up or down in its
+stack. Right-click for: new change on top (several selected = merge), edit, describe (full
+multi-line description in an editor tab), rebase onto…, squash into parent, abandon, resolve
+conflicts, bookmarks, push, copy change ID.
+
+Prefer a plain list? Set `"jj.changesView": "list"`.
+
+## Undo
+
+Every action can be undone: **Undo** / **Redo** in the title bars, **Ctrl+Z** / **Ctrl+Shift+Z**
+in the jj views, or **Alt+J U** / **Alt+J R** anywhere. Undo reverts your last *action* and
+keeps edits you made since (unlike `jj undo`, which would undo the latest working-copy
+snapshot).
+
+The **jj Operations** view shows the operation log: undo any single operation, restore the
+repository to any point, or click an operation to see what it changed.
+
+## Conflicts
+
+Click a conflicted file to resolve it in VS Code's 3-way **merge editor**. Close the editor
+without completing the merge and the file stays conflicted. For a conflicted change further down
+the graph, *Resolve Conflicts…* starts a new change on top of it so you can resolve there,
+the usual jj way.
+
+## Remotes
+
+- **Fetch** and **Push** are in the title bars. Push always shows what will move first, and
+  warns before a force push.
+- Bookmarks: set (create or move) and delete from the graph. Bookmarks that differ from the
+  remote show as `main*`.
+- *Push* on a change without a bookmark creates a `push-<change id>` bookmark for it.
+- When git needs a password or ssh a key passphrase, VS Code asks for it. Credential helpers
+  and ssh-agent work as usual.
+
+## Gerrit
+
+If your jj config has `gerrit.*` settings (or run **jj: Set Up Gerrit…**), **Upload to Gerrit**
+(`jj gerrit upload`) replaces Push:
+
+- Upload @ from the title bar or **Alt+J P**, or any changes from the graph. Their mutable
+  ancestors go along, one review per change.
+- Before uploading you see the list of changes, then choose **Upload**, **Upload as WIP**, or
+  **Options…** (topic, reviewers, hashtags, WIP/ready/private; remembered per repository).
+- **Open in Gerrit** on any change (needs `gerrit.review-url`).
+- After a fetch, changes Gerrit has submitted are recognised on trunk, and you're offered to
+  rebase onto trunk and drop the local copies.
+- Tip: accept the offer to add Change-Id trailers to local commits (jj's recommended
+  `templates.commit_trailers`). It avoids divergent changes after a submit.
 
 ## Keyboard
 
-Chords under **Alt+J** (only in jj workspaces; remap any of them in Keyboard Shortcuts). With
-several repositories open they act on the repository of the active editor.
+Chords under **Alt+J** (only in jj workspaces). With several repositories open they act on the
+repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 
 | Keys | Action |
 |---|---|
-| **Alt+J N** | `jj new` |
-| **Alt+J C** | `jj commit`: describe @ with the input-box text (or ask) and start a new change |
-| **Alt+J S** | `jj squash`: move everything in @ into @- |
-| **Alt+J Shift+S** | move the selected lines (or the hunk at the cursor) into @- |
-| **Alt+J D** | describe @ in an editor tab (multi-line) |
-| **Alt+J E** | `jj edit`: pick a change to make the working copy |
-| **Alt+J U** / **Alt+J R** | undo / redo |
-| **Alt+J F** / **Alt+J P** | fetch / push (Upload to Gerrit in Gerrit mode) |
+| **Alt+J N** | new change (`jj new`) |
+| **Alt+J C** | commit: describe @ and start a new change (`jj commit`) |
+| **Alt+J S** | squash everything in @ into @- (`jj squash`) |
+| **Alt+J Shift+S** | squash the selected lines, or the hunk at the cursor, into @- |
+| **Alt+J D** | describe @ in an editor tab |
+| **Alt+J E** | edit another change (`jj edit`) |
+| **Alt+J U** / **R** | undo / redo |
+| **Alt+J F** / **P** | fetch / push (or upload to Gerrit) |
 
-In the jj views: **Ctrl+Z** / **Ctrl+Shift+Z** undo/redo, **Alt+↑/↓** reorders a change in its
-stack. In the Source Control input box, **Ctrl+Enter** describes @; set
-`"jj.inputBox.acceptAction": "commit"` to make it `jj commit` instead.
+## Settings
 
-## Develop
-
-```sh
-npm install
-npm run compile        # typecheck + bundle to dist/
-npm run test:backend   # runs the jj backend against real temp repos (no VS Code needed)
-npm run test:integration  # drives the extension in real VS Code (opens a window; uses
-                          # /usr/share/code/code or $VSCODE_EXECUTABLE, else downloads one)
-```
-
-`npm run package` builds a `.vsix` (CI uploads one as an artifact on every run).
-
-Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
-
-## Layout
-
-| File | Role | Upstream origin (microsoft/vscode `extensions/git`) |
+| Setting | Default | |
 |---|---|---|
-| `src/jj.ts` | jj CLI runner, JSON templates, serialized command queue | role of `git.ts`, new code |
-| `src/graph/layout.ts` | graph lanes + rebase preview (pure, shared with the webview) | new |
-| `src/graphView.ts`, `src/webview/*` | graph webview (SVG) with drag-and-drop rebase | new |
-| `src/changesView.ts` | list variant of jj Changes (tree view) | new |
-| `src/lineDiff.ts` | line diff in VS Code's LineChange shape (jsdiff) | new |
-| `src/staging.ts` | apply/intersect line changes | vendored subset of `staging.ts` |
-| `src/undoStack.ts` | undo/redo rebuilt from the op log | new |
-| `src/repository.ts` | SourceControl, resource groups, quick diff, watchers | role of `repository.ts`, new code |
-| `src/model.ts` | repo discovery and lifecycle | shape of `model.ts`, new code |
-| `src/commands.ts` | commands | `@command` pattern from `commands.ts` |
-| `src/fileSystemProvider.ts` | `jj:` read-only FS | adapted from `fileSystemProvider.ts` |
-| `src/uri.ts` | `jj:` URIs | adapted from `uri.ts` |
-| `src/decorationProvider.ts` | file decorations | approach of `decorationProvider.ts` |
-| `src/askpass.ts`, `src/askpass-main.ts`, `src/ipc/*` | credential prompts for git/ssh | adapted from `askpass*.ts`, `ipc/*` |
-| `src/decorators.ts`, `src/util.ts` | helpers | vendored (util is a subset) |
+| `jj.path` | `jj` on PATH | Path to the jj executable. |
+| `jj.changesView` | `graph` | `graph` or `list` for the jj Changes view. |
+| `jj.log.revset` | your `revsets.log` | Revset shown in jj Changes. |
+| `jj.log.limit` | `200` | Maximum changes shown. |
+| `jj.showParentChanges` | `true` | Show the *Parent (@-)* group. |
+| `jj.inputBox.acceptAction` | `describe` | What Ctrl+Enter in the input box does: `describe` or `commit`. |
+| `jj.confirmUndo` | `true` | Confirm before undo/redo. |
+| `jj.operations.showSnapshots` | `false` | Show working-copy snapshots in jj Operations. |
+| `jj.operations.limit` | `100` | Operations loaded in jj Operations. |
+| `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
+| `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
+| `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |
+| `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). |
 
-Files derived from VS Code keep Microsoft's MIT header; see `THIRD_PARTY_LICENSE-vscode.txt`.
-Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
+## More
 
-## Known gaps / next
-
-- Undoing an action that changed @'s tree, *after* further edits, asks to drop those edits
-  instead of 3-way merging them.
-- SSH askpass is wired the same way as HTTPS but only the HTTPS path has an automated test.
+- [ROADMAP.md](ROADMAP.md): what's planned and known limitations.
+- [CONTRIBUTING.md](CONTRIBUTING.md): building, tests, and how the code is organised.
+- Parts of this extension are adapted from VS Code's built-in Git extension (MIT); see
+  [THIRD_PARTY_LICENSE-vscode.txt](THIRD_PARTY_LICENSE-vscode.txt).

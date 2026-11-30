@@ -34,3 +34,9 @@ test('Alt+J chords: one action per chord, all guarded by jj.hasRepository', () =
 	assert.equal(byKey['alt+j s'], 'jj.squashAll');
 	assert.equal(byKey['alt+j shift+s'], 'jj.moveSelectedToParent');
 });
+
+test('README documents every setting', () => {
+	const readme = fs.readFileSync(path.join(__dirname, '..', 'README.md'), 'utf8');
+	const missing = Object.keys(pkg.contributes.configuration.properties).filter(k => !readme.includes(`\`${k}\``));
+	assert.deepEqual(missing, []);
+});
