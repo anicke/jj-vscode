@@ -71,6 +71,11 @@ the usual jj way.
 
 - **Fetch** and **Push** are in the title bars. Push always shows what will move first, and
   warns before a force push.
+- The status bar shows **`3↓ 1↑`**: new commits on trunk your work isn't based on yet, and your
+  changes not on trunk. Click it to fetch. Turn on `jj.autofetch` to fetch in the background;
+  it never prompts for credentials and pauses after a failure until a manual fetch works.
+- Fetches aren't user actions as far as **Undo** is concerned: Undo skips them, and undoing an
+  earlier action keeps what you fetched since.
 - Bookmarks: set (create or move) and delete from the graph. Bookmarks that differ from the
   remote show as `main*`.
 - *Push* on a change without a bookmark creates a `push-<change id>` bookmark for it.
@@ -121,6 +126,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.confirmUndo` | `true` | Confirm before undo/redo. |
 | `jj.operations.showSnapshots` | `false` | Show working-copy snapshots in jj Operations. |
 | `jj.operations.limit` | `100` | Operations loaded in jj Operations. |
+| `jj.autofetch` | `false` | Fetch in the background while the window is focused. |
+| `jj.autofetchPeriod` | `180` | Seconds between automatic fetches (minimum 30). |
 | `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
 | `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
 | `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |

@@ -29,6 +29,11 @@ function main(argv: string[]): void {
 		return fatal(`Invalid type: ${process.env['JJ_VSCODE_ASKPASS_TYPE']}`);
 	}
 
+	// Background (silent) fetches must never prompt: fail the credential request immediately.
+	if (process.env['JJ_VSCODE_ASKPASS_SILENT']) {
+		return fatal('Silent mode: not prompting');
+	}
+
 	const output = process.env['JJ_VSCODE_ASKPASS_PIPE'];
 	const askpassType = process.env['JJ_VSCODE_ASKPASS_TYPE'] as 'https' | 'ssh';
 

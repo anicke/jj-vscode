@@ -10,7 +10,8 @@
 - **jj Changes graph**: drawn `jj log`, drag-and-drop rebase with a preview (the prediction is
   tested against real jj), multi-select, reorder with Alt+↑/↓, context actions; a list
   variant.
-- **Remotes**: fetch, push with a preview, bookmarks, credential prompts (askpass).
+- **Remotes**: fetch, push with a preview, bookmarks, credential prompts (askpass); a status
+  bar sync item (↓ behind / ↑ ahead of trunk) and optional silent auto-fetch; Undo skips fetches.
 - **Conflicts** in VS Code's merge editor.
 - **Gerrit**: upload with options, open in Gerrit, clean-up of submitted changes after fetch.
 - **Keyboard**: Alt+J chords for the core workflow.
@@ -20,9 +21,6 @@
 
 - **Release**: publisher name, icon, CHANGELOG, a release workflow that publishes tagged
   versions to the VS Code Marketplace and Open VSX (needs tokens from the repository owner).
-- **Fetch improvements**: a status bar item showing ahead/behind for the bookmarks near @, and
-  optional auto-fetch. Fetches must not become the target of Undo (treat them like snapshots in
-  the undo stack), and background fetches must never prompt for credentials.
 - **Gerrit review status**: show review state and votes per change (needs Gerrit's REST API and
   credentials).
 

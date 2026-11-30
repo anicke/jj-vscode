@@ -352,6 +352,45 @@ test('keybinding path (no arguments): jj new, squash all, describe in editor, Ct
 	await waitFor('accept = describe', () => repository.sourceControl.acceptInputCommand?.command === 'jj.describe');
 });
 
+test('fetch: status bar sync item; silent auto-fetch never prompts and pauses; manual fetch resumes', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jjBin = process.env.JJ_PATH || 'jj';
+	const syncItem = () => repository.sourceControl.statusBarCommands?.find(c => c.command === 'jj.git.fetch');
+
+	// `origin` (from the Gerrit test) has a main bookmark, so there is a trunk to compare with.
+	await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+	await waitFor('sync item', () => syncItem());
+	assert.match(syncItem()!.title, /^\$\(sync\) \d+↓ \d+↑$/);
+
+	// A remote that demands credentials, fetched in the background.
+	const prompts: string[] = [];
+	const server = http.createServer((_req, res) => { res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="x"' }); res.end(); });
+	await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+	const port = (server.address() as { port: number }).port;
+	execFileSync(jjBin, ['git', 'remote', 'add', 'needsauth', `http://127.0.0.1:${port}/r.git`], { cwd: repository.root });
+	execFileSync(jjBin, ['config', 'set', '--repo', 'git.fetch', '["needsauth"]'], { cwd: repository.root });
+	const config = workspace.getConfiguration('jj');
+	await config.update('autofetch', true, vscode.ConfigurationTarget.Global);
+	const original = vscode.window.showInputBox;
+	(vscode.window as { showInputBox: unknown }).showInputBox = async (o?: vscode.InputBoxOptions) => { prompts.push(String(o?.placeHolder)); return 'x'; };
+	try {
+		assert.equal(await repository.autoFetcher.runOnce(), false);
+		assert.deepEqual(prompts, [], 'a background fetch never prompts');
+		assert.ok(repository.autoFetcher.pausedReason, 'auto-fetch paused after the failure');
+		assert.match(syncItem()!.title, /sync-ignored/);
+	} finally {
+		(vscode.window as { showInputBox: unknown }).showInputBox = original;
+		execFileSync(jjBin, ['config', 'unset', '--repo', 'git.fetch'], { cwd: repository.root });
+		execFileSync(jjBin, ['git', 'remote', 'remove', 'needsauth'], { cwd: repository.root });
+		server.close();
+	}
+
+	// A successful manual fetch resumes it.
+	await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+	await waitFor('auto-fetch resumed', () => !repository.autoFetcher.pausedReason);
+	await config.update('autofetch', undefined, vscode.ConfigurationTarget.Global);
+});
+
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
 	await commands.executeCommand('jj.graph.focus');
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);

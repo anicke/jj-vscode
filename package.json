@@ -1081,6 +1081,17 @@
 						"Ctrl+Enter describes @ and starts a new change on top (jj commit)."
 					],
 					"description": "What Ctrl+Enter in the Source Control input box does."
+				},
+				"jj.autofetch": {
+					"type": "boolean",
+					"default": false,
+					"markdownDescription": "Periodically run `jj git fetch` in the background while the window is focused. Never prompts for credentials; pauses after a failure until a manual fetch succeeds. Fetches are not undone by *Undo*."
+				},
+				"jj.autofetchPeriod": {
+					"type": "number",
+					"default": 180,
+					"minimum": 30,
+					"description": "Seconds between automatic fetches (minimum 30)."
 				}
 			}
 		},

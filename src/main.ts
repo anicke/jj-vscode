@@ -47,7 +47,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 	const askpass = await Askpass.create(context.globalStorageUri.fsPath, context.asAbsolutePath('dist/askpass-main.js'), logger);
 	if (askpass) {
 		context.subscriptions.push(askpass);
-		jj.gitEnv = () => askpass.getEnv();
+		jj.gitEnv = silent => askpass.getEnv(silent);
 	}
 
 	const model = new Model(jj, logger, context.workspaceState);

@@ -274,6 +274,25 @@ export function gerritUploadArgs(o: GerritUploadOptions, dryRun: boolean): strin
 	];
 }
 
+export interface SyncStatus {
+	/** trunk() as `name@remote`, or undefined when there is no remote trunk (trunk() = root). */
+	trunk?: string;
+	/** Commits on trunk that @ is not based on (capped at SYNC_COUNT_CAP + 1). */
+	behind: number;
+	/** Non-empty changes in @'s ancestry that are not on trunk. */
+	ahead: number;
+}
+
+export const SYNC_COUNT_CAP = 999;
+
+export interface FetchOptions {
+	/** Never prompt for credentials (background fetch). */
+	silent?: boolean;
+	/** Abort (kills jj and git) e.g. on timeout. */
+	signal?: AbortSignal;
+	remote?: string;
+}
+
 /** What to push: nothing given = jj's default (tracked bookmarks between the remote and @). */
 export interface PushTarget {
 	bookmarks?: string[];
@@ -318,8 +337,11 @@ export class Jj {
 		`--config=ui.editor=${FAILING_EDITOR}`,
 	];
 
-	/** Extra environment for commands that talk to git remotes (askpass); set by the extension. */
-	gitEnv: () => Record<string, string> = () => ({});
+	/**
+	 * Extra environment for commands that talk to git remotes (askpass); set by the extension.
+	 * `silent`: never prompt (background fetches); credential requests fail immediately.
+	 */
+	gitEnv: (silent?: boolean) => Record<string, string> = () => ({});
 
 	constructor(readonly jjPath: string, readonly version: string, private readonly logger: Logger) { }
 
@@ -585,12 +607,28 @@ export class JjRepository {
 	}
 
 	/** Returns jj's summary of what was fetched (stderr). */
-	async gitFetch(): Promise<string> {
-		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch'], { env: this.jj.gitEnv() })).stderr);
+	async gitFetch(options: FetchOptions = {}): Promise<string> {
+		const args = ['git', 'fetch', ...(options.remote ? ['--remote', options.remote] : [])];
+		return this.run(async () => (await this.jj.exec(this.root, args, { env: this.jj.gitEnv(options.silent), signal: options.signal })).stderr);
 	}
 
 	async gitFetchRemote(remote: string): Promise<string> {
-		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch', '--remote', remote], { env: this.jj.gitEnv() })).stderr);
+		return this.gitFetch({ remote });
+	}
+
+	/** How @'s ancestry relates to trunk(): for the status bar. Read-only, no snapshot. */
+	async syncStatus(): Promise<SyncStatus> {
+		const [trunk] = parseCommits(await this.exec(['log', '--no-graph', '-r', 'trunk()', '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+		if (!trunk || trunk.root) {
+			return { behind: 0, ahead: 0 };
+		}
+		const count = async (revset: string) => lines(await this.exec(
+			['log', '--no-graph', '-r', revset, '-n', String(SYNC_COUNT_CAP + 1), '-T', '"x\\n"'], { ignoreWorkingCopy: true })).length;
+		return {
+			trunk: trunk.remoteBookmarks[0] ?? trunk.bookmarks[0],
+			behind: await count('::trunk() ~ ::@'),
+			ahead: await count('(::@ ~ ::trunk()) ~ empty()'),
+		};
 	}
 
 	async gitPush(target: PushTarget, dryRun: boolean): Promise<PushPlan> {
@@ -721,9 +759,13 @@ export class JjRepository {
 		await this.exec(['op', 'revert', rev(id)]);
 	}
 
-	/** `extraArgs` lets undo/redo tag the resulting operation (see undoStack.ts). */
-	async restoreOperation(id: string, extraArgs: string[] = []): Promise<void> {
-		await this.exec([...extraArgs, 'op', 'restore', rev(id)]);
+	/**
+	 * `extraArgs` lets undo/redo tag the resulting operation (see undoStack.ts).
+	 * `repoOnly`: restore the repo and local bookmarks but keep remote-tracking bookmarks, so
+	 * undo never throws away what a later fetch brought in (`--what repo`).
+	 */
+	async restoreOperation(id: string, extraArgs: string[] = [], repoOnly = false): Promise<void> {
+		await this.exec([...extraArgs, 'op', 'restore', ...(repoOnly ? ['--what', 'repo'] : []), rev(id)]);
 	}
 
 	/** Make @'s tree identical to `commitId`'s tree (keeps @'s description and parents). */

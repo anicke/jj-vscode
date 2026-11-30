@@ -14,10 +14,11 @@ import {
 	ThemeColor, Uri, workspace, l10n,
 } from 'vscode';
 import { debounce, throttle } from './decorators';
-import { GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository } from './jj';
+import { AutoFetcher } from './autofetch';
+import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
 import { baseRev, toJjUri } from './uri';
 import { anyEvent, dispose, filterEvent, isDescendant } from './util';
-import { computeUndoState, operationLabel, UndoState } from './undoStack';
+import { computeUndoState, isBackgroundOperation, operationLabel, UndoState } from './undoStack';
 
 export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';
 
@@ -109,6 +110,11 @@ export class Repository implements Disposable {
 	/** Fires after every successful refresh (state such as config may change without an operation). */
 	readonly onDidRefresh: Event<void> = this._onDidRefresh.event;
 
+	private _sync: SyncStatus = { behind: 0, ahead: 0 };
+	get sync(): SyncStatus { return this._sync; }
+	private fetching = false;
+	readonly autoFetcher: AutoFetcher;
+
 	private _gerrit: GerritConfig = {};
 	get gerrit(): GerritConfig { return this._gerrit; }
 
@@ -175,7 +181,13 @@ export class Repository implements Disposable {
 			this.disposables.push(opWatcher, anyEvent(opWatcher.onDidChange, opWatcher.onDidCreate, opWatcher.onDidDelete)(() => this.eventuallyRefresh()));
 		}
 
+		this.autoFetcher = new AutoFetcher(this, this.logger);
+		this.disposables.push(this.autoFetcher);
+
 		this.disposables.push(workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('jj.autofetch')) {
+				this.updateSyncStatusBar();
+			}
 			if (e.affectsConfiguration('jj.inputBox.acceptAction')) {
 				this.updateAcceptInput();
 			}
@@ -243,6 +255,7 @@ export class Repository implements Disposable {
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
 			this._gerrit = await this.jj.getGerritConfig().catch(() => ({}));
+			this._sync = await this.jj.syncStatus().catch(() => ({ behind: 0, ahead: 0 }));
 
 			this._workingCopy = workingCopy;
 			this._parents = parents;
@@ -290,8 +303,55 @@ export class Repository implements Disposable {
 		this.lastDescription = description;
 	}
 
+	/**
+	 * `jj git fetch`, with a spinning sync item while it runs. A manual (non-silent) fetch that
+	 * succeeds also resumes a paused auto-fetch. Returns jj's summary.
+	 */
+	async fetch(options: FetchOptions = {}): Promise<string> {
+		this.fetching = true;
+		this.updateSyncStatusBar();
+		try {
+			const summary = await this.jj.gitFetch(options);
+			if (!options.silent) {
+				this.autoFetcher.resume();
+			}
+			await this.refresh();
+			return summary;
+		} finally {
+			this.fetching = false;
+			this.updateSyncStatusBar();
+		}
+	}
+
+	/** Re-render the status bar items (e.g. when fetch or auto-fetch state changes). */
+	updateSyncStatusBar(): void {
+		if (this._workingCopy) {
+			this.updateStatusBar(this._workingCopy, this._operations);
+		}
+	}
+
+	private syncCommand(): Command | undefined {
+		const { trunk, behind, ahead } = this._sync;
+		const fmt = (n: number) => n > SYNC_COUNT_CAP ? `${SYNC_COUNT_CAP}+` : String(n);
+		const paused = this.autoFetcher.enabled ? this.autoFetcher.pausedReason : undefined;
+		if (!trunk && !this.fetching && !paused) {
+			return undefined; // no remote trunk: nothing to sync against
+		}
+		const icon = this.fetching ? '$(sync~spin)' : paused ? '$(sync-ignored)' : '$(sync)';
+		const counts = trunk ? ` ${fmt(behind)}↓ ${fmt(ahead)}↑` : '';
+		const lines = [
+			trunk ? l10n.t('{0}: {1} new commit(s) on trunk that your work is not based on.', trunk, fmt(behind)) : undefined,
+			trunk ? l10n.t('{0} change(s) of yours not on trunk yet.', fmt(ahead)) : undefined,
+			this.autoFetcher.enabled
+				? (paused ? l10n.t('Auto-fetch paused: {0}. A successful manual fetch resumes it.', paused) : l10n.t('Auto-fetch is on.'))
+				: l10n.t('Auto-fetch is off (jj.autofetch).'),
+			l10n.t('Click to fetch.'),
+		].filter(Boolean);
+		return { command: 'jj.git.fetch', title: `${icon}${counts}`, tooltip: lines.join('\n'), arguments: [this.sourceControl] };
+	}
+
 	private updateStatusBar(workingCopy: JjCommit, operations: JjOperation[]): void {
-		const lastUserOp = operations.find(op => !op.isSnapshot);
+		const lastUserOp = operations.find(op => !isBackgroundOperation(op));
 		const undo = this._undoState.undoTarget;
 		this.sourceControl.statusBarCommands = [
 			{
@@ -305,6 +365,7 @@ export class Repository implements Disposable {
 				title: `$(history) ${truncate(operationLabel(lastUserOp), 40)}`,
 				tooltip: undo ? l10n.t('Last operation: {0}\nUndo would revert: {1}', operationLabel(lastUserOp), operationLabel(undo.first)) : operationLabel(lastUserOp),
 			}] : []),
+			...[this.syncCommand()].filter((c): c is Command => !!c),
 		];
 	}
 

@@ -9,8 +9,9 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import * as http from 'node:http';
 import { changeIdFromTrailers, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
-import { applyPlan, computeUndoState, operationLabel } from '../undoStack';
+import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
@@ -582,4 +583,100 @@ for (const reviewUrl of [undefined, 'https://review.example.com']) test(`gerrit:
 	const [trunk] = await repo.getCommits('trunk()');
 	assert.deepEqual(wc.parents, [trunk.commitId], '@ now sits on the new trunk');
 	assert.equal(read(root, 'c.txt'), 'c\n');
+});
+
+// --- Fetch: sync status, undo across fetches, timeouts -----------------------------------------
+
+/** A repo with an `origin` that another clone ("upstream") can push to. */
+async function syncRepos() {
+	const { root, repo, jj } = await makeRepo();
+	const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-sync-'));
+	execFileSync('git', ['init', '--quiet', '--bare', remote]);
+	await jj.exec(root, ['git', 'remote', 'add', 'origin', remote]);
+	write(root, 'base.txt', 'base\n');
+	await repo.commit('base');
+	await repo.setBookmark('main', '@-');
+	await repo.gitPush({ bookmarks: ['main'] }, false);
+
+	const upRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-upstream-'));
+	await jj.exec(upRoot, ['git', 'clone', remote, 'up']);
+	const upDir = path.join(upRoot, 'up');
+	await jj.exec(upDir, ['config', 'set', '--repo', 'user.name', 'Up']);
+	await jj.exec(upDir, ['config', 'set', '--repo', 'user.email', 'up@example.com']);
+	// Newer jj no longer tracks the remote's bookmarks on clone (older jj did: then this is a no-op).
+	await jj.exec(upDir, ['bookmark', 'track', 'main@origin']).catch(() => undefined);
+	const up = jj.open(upDir);
+	const pushUpstream = async (...names: string[]) => {
+		await jj.exec(upDir, ['new', 'main@origin']);
+		for (const n of names) {
+			write(upDir, `${n}.txt`, n);
+			await up.commit(n);
+		}
+		await jj.exec(upDir, ['bookmark', 'set', 'main', '-r', '@-', '--allow-backwards']);
+		await jj.exec(upDir, ['git', 'push', '-b', 'main']);
+	};
+	return { root, repo, remote, pushUpstream };
+}
+
+test('syncStatus: behind/ahead of trunk', async () => {
+	const { root, repo, pushUpstream } = await syncRepos();
+	write(root, 'mine.txt', 'mine\n');
+	await repo.commit('my change');
+	let sync = await repo.syncStatus();
+	assert.deepEqual(sync, { trunk: 'main@origin', behind: 0, ahead: 1 });
+
+	await pushUpstream('u1', 'u2');
+	await repo.gitFetch();
+	sync = await repo.syncStatus();
+	assert.deepEqual(sync, { trunk: 'main@origin', behind: 2, ahead: 1 });
+});
+
+test('undo skips fetches and keeps what they brought in', async () => {
+	const { repo, pushUpstream } = await syncRepos();
+	await repo.describe('@', 'an action');
+	await pushUpstream('u1');
+	await repo.gitFetch();
+	const [fetchedTrunk] = await repo.getCommits('main@origin');
+	assert.match(fetchedTrunk.description, /u1/);
+
+	// Undo targets the describe, not the fetch…
+	await repo.snapshot();
+	const state = computeUndoState(await repo.getOperations(100));
+	assert.match(operationLabel(state.undoTarget!.first), /describe/);
+	assert.equal((await applyPlan(repo, state.undoPlan!)), 'done');
+	assert.equal((await repo.getWorkingCopy()).description, '');
+	// …and the fetched remote bookmark survives the undo (op restore --what repo).
+	const [trunkAfter] = await repo.getCommits('main@origin');
+	assert.equal(trunkAfter.commitId, fetchedTrunk.commitId);
+});
+
+test('isBackgroundOperation', () => {
+	const op = (description: string, args?: string, isSnapshot = false) => ({ id: 'x', parents: ['p'], description, time: { start: '', end: '' }, isSnapshot, args });
+	assert.ok(isBackgroundOperation(op('snapshot working copy', undefined, true)));
+	assert.ok(isBackgroundOperation(op('fetch from git remote(s) origin', 'jj git fetch')));
+	assert.ok(isBackgroundOperation(op('import git refs', 'jj log')));
+	assert.ok(!isBackgroundOperation(op('describe commit abc', 'jj describe -m x')));
+	assert.ok(!isBackgroundOperation(op('push bookmark main', 'jj git push -b main')));
+});
+
+test('a fetch that hangs is aborted (process group killed)', async () => {
+	const { root, repo, jj } = await makeRepo();
+	const sockets: import('node:net').Socket[] = [];
+	const server = http.createServer(() => { /* never answer */ });
+	server.on('connection', s => sockets.push(s));
+	await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+	const port = (server.address() as { port: number }).port;
+	await jj.exec(root, ['git', 'remote', 'add', 'origin', `http://127.0.0.1:${port}/repo.git`]);
+	try {
+		const abort = new AbortController();
+		setTimeout(() => abort.abort(), 1500);
+		const start = Date.now();
+		await assert.rejects(repo.gitFetch({ signal: abort.signal }), (e: { cancelled?: boolean }) => e.cancelled === true);
+		assert.ok(Date.now() - start < 10_000, 'returned promptly after abort');
+		// The repository's command queue is usable again.
+		assert.ok((await repo.getWorkingCopy()).commitId);
+	} finally {
+		sockets.forEach(s => s.destroy());
+		server.close();
+	}
 });

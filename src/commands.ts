@@ -580,8 +580,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.git.fetch', { repository: true })
 	async gitFetch(repository: Repository): Promise<void> {
-		const summary = await this.withProgress(l10n.t('Fetching…'), () => repository.jj.gitFetch());
-		await repository.refresh();
+		const summary = await this.withProgress(l10n.t('Fetching…'), () => repository.fetch());
 		const lines = summary.split('\n').map(l => l.trim()).filter(Boolean);
 		window.setStatusBarMessage(`$(cloud-download) ${lines.length ? lines.join(' · ') : l10n.t('Fetched.')}`, 6000);
 		if (repository.gerritMode) {

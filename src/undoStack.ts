@@ -66,11 +66,22 @@ export interface UndoState {
 /**
  * @param ops Operations newest first, as `jj op log` returns them.
  */
+/**
+ * Operations that are not user actions: working-copy snapshots, fetches (manual or automatic),
+ * and git ref imports in colocated repos. Undo skips them, like a text editor skips autosaves.
+ */
+export function isBackgroundOperation(op: JjOperation): boolean {
+	return op.isSnapshot
+		|| /^fetch from git remote/.test(op.description)
+		|| /^import git (refs|head)/.test(op.description)
+		|| /^(args: )?jj\b.*\bgit fetch\b/.test(op.args ?? '');
+}
+
 export function computeUndoState(ops: JjOperation[]): UndoState {
 	// Group consecutive non-snapshot operations that carry the same tag, oldest → newest.
 	const groups: { group: OpGroup; tag?: { kind: TagKind; target: string } }[] = [];
 	for (const op of [...ops].reverse()) {
-		if (op.isSnapshot) {
+		if (isBackgroundOperation(op)) {
 			continue;
 		}
 		const tag = parseTag(op);
@@ -140,7 +151,7 @@ export async function applyPlan(repo: JjRepository, plan: UndoPlan, discardEdits
 
 	if (await repo.sameTree(before, after)) {
 		// The undone action did not change @'s tree, so the current tree carries over exactly.
-		await repo.restoreOperation(plan.restoreTo, [tag]);
+		await repo.restoreOperation(plan.restoreTo, [tag], true);
 		if (!await repo.sameTree(current, before)) {
 			await repo.restoreTreeFrom(current, [tag]);
 		}
@@ -149,7 +160,7 @@ export async function applyPlan(repo: JjRepository, plan: UndoPlan, discardEdits
 
 	if (await repo.sameTree(current, after) || discardEdits) {
 		// No edits since the action (or the user accepted losing them from the working copy).
-		await repo.restoreOperation(plan.restoreTo, [tag]);
+		await repo.restoreOperation(plan.restoreTo, [tag], true);
 		return 'done';
 	}
 

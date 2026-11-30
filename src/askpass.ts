@@ -129,12 +129,17 @@ export class Askpass implements IIPCHandler, Disposable {
 		return await window.showQuickPick(items, options) ?? '';
 	}
 
-	/** Environment for jj commands that may run git against a remote (fetch, push, clone). */
-	getEnv(): { [key: string]: string } {
-		if (!workspace.getConfiguration('jj').get<boolean>('useIntegratedAskPass', true)) {
+	/**
+	 * Environment for jj commands that may run git against a remote (fetch, push, clone).
+	 * `silent` (background fetches): the scripts are still installed, but refuse at once, so
+	 * neither git nor ssh can fall back to prompting on a terminal and hang.
+	 */
+	getEnv(silent = false): { [key: string]: string } {
+		if (!silent && !workspace.getConfiguration('jj').get<boolean>('useIntegratedAskPass', true)) {
 			return {};
 		}
 		return {
+			...(silent ? { JJ_VSCODE_ASKPASS_SILENT: '1' } : {}),
 			...this.ipc.getEnv(),
 			GIT_ASKPASS: this.scripts.askpass,
 			SSH_ASKPASS: this.scripts.sshAskpass,
