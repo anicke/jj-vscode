@@ -24,6 +24,16 @@ The **Source Control** view shows the working-copy change (@) and its parent (@-
   the file on disk is untouched. *Discard Selected Line Changes* reverts lines instead.
 - Files changed in @ are marked in the Explorer (M/A/D/R/C, ! for conflicts).
 
+**The squash workflow** (edit in @, move what belongs into the change you're building, @-):
+
+1. Edit. Gutters show every change against @-.
+2. **Alt+J V** shows everything in @ in one tab (like `jj diff`); also the icon on the
+   *Working Copy* header.
+3. Take what belongs in @-: everything with **Alt+J S**; or select lines (right in that diff
+   tab works too) and **Alt+J Shift+S**; or **↓** on a file. The open diff updates to show only
+   what's left in @.
+4. **Alt+J Shift+V** shows the change you've built, @- against its parent (`jj diff -r @-`).
+
 ## jj Changes: the graph
 
 The **jj Changes** view draws `jj log` (your `revsets.log`, or `jj.log.revset`) as a graph:
@@ -43,7 +53,8 @@ While dragging, the exact `jj rebase` command follows the cursor and a preview p
 resulting graph. Afterwards the moved changes flash, and you're told about new conflicts, with
 **Undo**.
 
-Select several changes with Ctrl/Shift-click. **Alt+↑/↓** moves a change up or down in its
+**Double-click** a change for all of its changes in one tab (`jj diff -r X`). Select several
+changes with Ctrl/Shift-click. **Alt+↑/↓** moves a change up or down in its
 stack. Right-click for: new change on top (several selected = merge), edit, describe (full
 multi-line description in an editor tab), rebase onto…, squash into parent, abandon, resolve
 conflicts, bookmarks, push, copy change ID.
@@ -108,6 +119,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J C** | commit: describe @ and start a new change (`jj commit`) |
 | **Alt+J S** | squash everything in @ into @- (`jj squash`) |
 | **Alt+J Shift+S** | squash the selected lines, or the hunk at the cursor, into @- |
+| **Alt+J V** | show everything in @ in one diff (`jj diff`) |
+| **Alt+J Shift+V** | show the change being built, @- (`jj diff -r @-`) |
 | **Alt+J D** | describe @ in an editor tab |
 | **Alt+J E** | edit another change (`jj edit`) |
 | **Alt+J U** / **R** | undo / redo |

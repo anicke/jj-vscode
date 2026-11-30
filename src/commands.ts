@@ -19,7 +19,7 @@ import { Repository, Resource, shortId } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
-import { toJjUri } from './uri';
+import { baseRev, toJjUri } from './uri';
 import { relativePath } from './util';
 
 interface CommandOptions {
@@ -149,6 +149,63 @@ export class CommandCenter implements Disposable {
 	@command('jj.pushOrUpload', { repository: true })
 	async pushOrUpload(repository: Repository): Promise<void> {
 		await (repository.gerritMode ? this.gerritUpload(repository) : this.gitPush(repository));
+	}
+
+	// --- Whole-change diffs (multi-file diff editor) -------------------------------------------
+	// The "look" half of the squash workflow: `jj diff` for @, @- or any change in one tab.
+	// @ and @- use symbolic jj: URIs (`@-`, `@--`), so open tabs follow squashes and rebases.
+
+	/** Alt+J V: everything in @ against @- (`jj diff`). */
+	@command('jj.diffWorkingCopy', { repository: true })
+	async diffWorkingCopy(repository: Repository): Promise<void> {
+		const wc = repository.workingCopy;
+		if (!wc) {
+			return;
+		}
+		const changes = await repository.jj.getChanges(wc.commitId);
+		await this.openChanges(repository, l10n.t('@ {0}: working copy', shortId(wc.changeId)), changes, '@-', undefined);
+	}
+
+	/** Alt+J Shift+V: everything in @- against its parent (`jj diff -r @-`): the change you're building. */
+	@command('jj.diffParent', { repository: true })
+	async diffParent(repository: Repository): Promise<void> {
+		const parent = repository.parents.length === 1 ? repository.parents[0] : undefined;
+		if (!parent) {
+			window.showInformationMessage(l10n.t('The working copy has several parents; open a parent from the graph instead.'));
+			return;
+		}
+		const changes = await repository.jj.getChanges(parent.commitId);
+		await this.openChanges(repository, l10n.t('@- {0}: {1}', shortId(parent.changeId), firstLine(parent.description) || l10n.t('(no description set)')), changes, '@--', '@-');
+	}
+
+	/** Graph / list: all files of any change (`jj diff -r X`). */
+	@command('jj.change.showDiff')
+	async showChangeDiff(node: ChangeNode): Promise<void> {
+		const { repository, commit } = node;
+		if (commit.currentWorkingCopy) {
+			return this.diffWorkingCopy(repository);
+		}
+		const changes = await repository.jj.getChanges(commit.commitId);
+		await this.openChanges(repository, `${shortId(commit.changeId)}: ${firstLine(commit.description) || l10n.t('(no description set)')}`,
+			changes, baseRev(commit), commit.commitId);
+	}
+
+	/**
+	 * Open VS Code's multi-file diff editor. `after` undefined = the files on disk (editable, so
+	 * the line commands work on them).
+	 */
+	private async openChanges(repository: Repository, title: string, changes: { path: string; source: string; status: string }[], before: string, after: string | undefined): Promise<void> {
+		if (changes.length === 0) {
+			window.showInformationMessage(l10n.t('No changes in {0}.', title));
+			return;
+		}
+		const file = (p: string) => Uri.file(path.join(repository.root, p));
+		const resources: [Uri, Uri | undefined, Uri | undefined][] = changes.map(c => [
+			file(c.path),
+			c.status === 'added' ? undefined : toJjUri(file(c.source), before),
+			c.status === 'removed' ? undefined : after ? toJjUri(file(c.path), after) : file(c.path),
+		]);
+		await commands.executeCommand('vscode.changes', title, resources);
 	}
 
 	// --- Resources --------------------------------------------------------------------------
@@ -1082,6 +1139,10 @@ export class CommandCenter implements Disposable {
 	private async resolveRepository(arg: unknown): Promise<Repository | undefined> {
 		if (arg instanceof Resource) {
 			return arg.repository;
+		}
+		if (arg && typeof arg === 'object' && 'resourceStates' in arg) {
+			// A resource group header (scm/resourceGroup/context).
+			return this.model.repositories.find(r => [r.workingCopyGroup, r.parentGroup, r.conflictsGroup].includes(arg as never));
 		}
 		if (arg && typeof arg === 'object' && 'rootUri' in arg) {
 			return this.model.getRepository((arg as SourceControl).rootUri);

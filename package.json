@@ -324,6 +324,24 @@
 				"title": "Push (or Upload to Gerrit)",
 				"category": "jj",
 				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "jj.diffWorkingCopy",
+				"title": "Show Working Copy Diff (jj diff)",
+				"category": "jj",
+				"icon": "$(diff-multiple)"
+			},
+			{
+				"command": "jj.diffParent",
+				"title": "Show Parent Diff (jj diff -r @-)",
+				"category": "jj",
+				"icon": "$(diff-multiple)"
+			},
+			{
+				"command": "jj.change.showDiff",
+				"title": "Show Diff",
+				"category": "jj",
+				"icon": "$(diff-multiple)"
 			}
 		],
 		"views": {
@@ -495,6 +513,18 @@
 				{
 					"command": "jj.pushOrUpload",
 					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.diffWorkingCopy",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.diffParent",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.change.showDiff",
+					"when": "false"
 				}
 			],
 			"scm/title": [
@@ -559,6 +589,16 @@
 					"command": "jj.restoreAll",
 					"group": "inline@2",
 					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+				},
+				{
+					"command": "jj.diffWorkingCopy",
+					"group": "inline@0",
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+				},
+				{
+					"command": "jj.diffParent",
+					"group": "inline@0",
+					"when": "scmProvider == jj && scmResourceGroup == parent"
 				}
 			],
 			"scm/resourceState/context": [
@@ -780,6 +820,16 @@
 					"command": "jj.change.openInGerrit",
 					"group": "9_copy@0",
 					"when": "view == jj.changes && viewItem =~ /^change/ && jj.gerritReviewUrl"
+				},
+				{
+					"command": "jj.change.showDiff",
+					"group": "inline@0",
+					"when": "view == jj.changes && viewItem =~ /^change/ && viewItem =~ /^(?!.*\\broot\\b)/"
+				},
+				{
+					"command": "jj.change.showDiff",
+					"group": "0_view@1",
+					"when": "view == jj.changes && viewItem =~ /^change/"
 				}
 			],
 			"editor/context": [
@@ -879,6 +929,11 @@
 					"command": "jj.change.openInGerrit",
 					"group": "9_copy@0",
 					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && !root && jj.gerritReviewUrl"
+				},
+				{
+					"command": "jj.change.showDiff",
+					"group": "0_view@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && !root"
 				}
 			]
 		},
@@ -977,6 +1032,16 @@
 			{
 				"command": "jj.pushOrUpload",
 				"key": "alt+j p",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.diffWorkingCopy",
+				"key": "alt+j v",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.diffParent",
+				"key": "alt+j shift+v",
 				"when": "jj.hasRepository"
 			}
 		],

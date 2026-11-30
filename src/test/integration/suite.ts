@@ -391,6 +391,46 @@ test('fetch: status bar sync item; silent auto-fetch never prompts and pauses; m
 	await config.update('autofetch', undefined, vscode.ConfigurationTarget.Global);
 });
 
+test('squash workflow: Alt+J V shows all of @; move lines from inside it; views follow; Alt+J Shift+V shows @-', async ({ model, graphView }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'flow.txt');
+	const other = path.join(repository.root, 'flow2.txt');
+	await jj.new();
+	fs.writeFileSync(file, '1\n2\n3\n');
+	await jj.commit('flow parent');
+	fs.writeFileSync(file, '1\nTWO\n3\nFOUR\n');
+	fs.writeFileSync(other, 'other\n');
+	await repository.refresh();
+	const tabs = () => window.tabGroups.all.flatMap(g => g.tabs);
+
+	// Alt+J V: one tab with every file of @.
+	await commands.executeCommand('jj.diffWorkingCopy');
+	const wcTab = await waitFor('working copy diff tab', () => tabs().find(t => t.label.includes('working copy')));
+	assert.ok(wcTab);
+
+	// The right-hand editors of the multi-file diff are the real files: the line commands work there.
+	const editor = await waitFor('flow.txt editor inside the diff', () =>
+		window.visibleTextEditors.find(e => e.document.uri.scheme === 'file' && e.document.uri.fsPath === file), 10000);
+	editor.selections = [new Selection(1, 0, 1, 0)]; // the "TWO" line
+	await commands.executeCommand('jj.moveSelectedToParent', editor.document.uri);
+	const [parent] = await jj.getCommits('@-');
+	assert.equal((await jj.show(parent.commitId, 'flow.txt'))?.toString(), '1\nTWO\n3\n');
+
+	// The diff's left side (@-, symbolic) follows the squash.
+	const left = await workspace.openTextDocument(toJjUri(Uri.file(file), '@-'));
+	await waitFor('left side refreshed', () => left.getText() === '1\nTWO\n3\n', 10000);
+
+	// Alt+J Shift+V: the change being built (@- against its parent).
+	await commands.executeCommand('jj.diffParent');
+	await waitFor('parent diff tab', () => tabs().find(t => t.label.startsWith('@- ')));
+
+	// Graph double-click → that change's diff.
+	await graphView.handleMessage({ type: 'showDiff', id: parent.commitId });
+	await waitFor('change diff tab', () => tabs().find(t => t.label.startsWith(parent.changeId.slice(0, 8))));
+	await commands.executeCommand('workbench.action.closeAllEditors');
+});
+
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
 	await commands.executeCommand('jj.graph.focus');
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);

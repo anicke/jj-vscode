@@ -228,8 +228,15 @@ export class Repository implements Disposable {
 
 	/** Resolve the symbolic `@-` (the base of @) using the last refreshed state. */
 	resolveRevision(rev: string): string | undefined {
+		if (rev === '@') {
+			return this._workingCopy?.commitId;
+		}
 		if (rev === '@-') {
 			return this._workingCopy ? baseRev(this._workingCopy) : undefined;
+		}
+		if (rev === '@--') {
+			// The base of @- (only meaningful when @ has a single parent).
+			return this._parents.length === 1 ? baseRev(this._parents[0]) : undefined;
 		}
 		return rev;
 	}

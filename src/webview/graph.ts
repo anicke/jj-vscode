@@ -281,10 +281,11 @@ rowsEl.addEventListener('click', e => {
 	select(row.dataset.id!, e.ctrlKey || e.metaKey, e.shiftKey);
 });
 
+// Double-click: the change's whole diff (`jj diff -r X`). Expanding is the twisty / Enter / →.
 rowsEl.addEventListener('dblclick', e => {
 	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
-	if (row) {
-		toggleExpand(row.dataset.id!);
+	if (row && !(e.target as HTMLElement).classList.contains('twisty')) {
+		vscode.postMessage({ type: 'showDiff', id: row.dataset.id! });
 	}
 });
 

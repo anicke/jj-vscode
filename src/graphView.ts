@@ -117,6 +117,13 @@ export class GraphView implements WebviewViewProvider, Disposable {
 				}
 				break;
 			}
+			case 'showDiff': {
+				const n = node(msg.id);
+				if (n) {
+					await commands.executeCommand('jj.change.showDiff', n);
+				}
+				break;
+			}
 			case 'rebase': {
 				if (!repository) {
 					break;

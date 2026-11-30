@@ -48,6 +48,7 @@ export type FromWebview =
 	| { type: 'select'; ids: string[] }
 	| { type: 'expand'; id: string }
 	| { type: 'openFile'; id: string; path: string }
+	| { type: 'showDiff'; id: string }
 	| { type: 'rebase'; op: RebaseOp }
 	| { type: 'move'; id: string; direction: 'up' | 'down' }
 	| { type: 'undo' }
