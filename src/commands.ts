@@ -7,13 +7,16 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
+import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, Range, Selection, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
 import { JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource, shortId } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
+import { computeLineChanges, LineChange } from './lineDiff';
+import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
+import { toJjUri } from './uri';
 import { relativePath } from './util';
 
 interface CommandOptions {
@@ -603,6 +606,130 @@ export class CommandCenter implements Disposable {
 		}
 		await commands.executeCommand('workbench.view.scm');
 		window.showInformationMessage(l10n.t('Conflicted files are listed under "Conflicts". Resolve them, then squash the resolution into {0} if you like.', shortId(node.commit.changeId)));
+	}
+
+	// --- Line-level changes ---------------------------------------------------------------------
+	// The jj counterpart of git's "Stage Selected Ranges": move lines from @ into @- (the parent).
+
+	@command('jj.moveSelectedToParent')
+	async moveSelectedToParent(uri?: Uri): Promise<void> {
+		const editor = this.textEditorFor(uri);
+		if (!editor) {
+			return;
+		}
+		await this.moveLinesToParent(editor, (changes, doc) => {
+			const lines = toLineRanges(editor.selections, doc);
+			return changes
+				.map(change => lines.reduce<LineChange | null>((found, range) => found || intersectDiffWithRange(doc, change, range), null))
+				.filter((c): c is LineChange => !!c);
+		});
+	}
+
+	/** Quick diff peek "Move to Parent" button: VS Code passes its own line changes for the file. */
+	@command('jj.moveChangeToParent')
+	async moveChangeToParent(uri: Uri, changes: LineChange[], index: number): Promise<void> {
+		const editor = window.visibleTextEditors.find(e => e.document.uri.toString() === uri?.toString());
+		if (!editor || !changes?.[index]) {
+			return;
+		}
+		const target = changes[index];
+		await this.moveLinesToParent(editor, ours =>
+			// Re-match against our own diff (same base) so applying stays consistent.
+			ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber));
+	}
+
+	@command('jj.discardSelectedRanges')
+	async discardSelectedRanges(uri?: Uri): Promise<void> {
+		const editor = this.textEditorFor(uri);
+		if (!editor) {
+			return;
+		}
+		await this.discardLines(editor, (changes, doc) => changes.filter(change => {
+			const modified = getModifiedRange(doc, change);
+			return editor.selections.some(selection => selection.intersection(modified));
+		}));
+	}
+
+	@command('jj.discardChange')
+	async discardChange(uri: Uri, changes: LineChange[], index: number): Promise<void> {
+		const editor = window.visibleTextEditors.find(e => e.document.uri.toString() === uri?.toString());
+		if (!editor || !changes?.[index]) {
+			return;
+		}
+		const target = changes[index];
+		await this.discardLines(editor, ours => ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber));
+	}
+
+	private textEditorFor(uri: Uri | undefined): TextEditor | undefined {
+		const editor = uri ? window.visibleTextEditors.find(e => e.document.uri.toString() === uri.toString()) : window.activeTextEditor;
+		return editor?.document.uri.scheme === 'file' ? editor : undefined;
+	}
+
+	/** The file's content in @'s parent (the base of quick diff), plus the repository. */
+	private async lineContext(editor: TextEditor) {
+		const doc = editor.document;
+		const repository = this.model.getRepository(doc.uri);
+		if (!repository) {
+			return undefined;
+		}
+		const parent = repository.parents.length === 1 ? repository.parents[0] : undefined;
+		if (!parent) {
+			window.showWarningMessage(l10n.t('The working-copy change has several parents; moving lines needs a single parent.'));
+			return undefined;
+		}
+		const original = await workspace.openTextDocument(toJjUri(doc.uri, parent.commitId));
+		return { doc, repository, parent, original, changes: computeLineChanges(original.getText(), doc.getText()) };
+	}
+
+	private async moveLinesToParent(editor: TextEditor, select: (changes: LineChange[], doc: typeof editor.document) => LineChange[]): Promise<void> {
+		if (editor.document.isDirty) {
+			// jj works on the file on disk; save first so @ and the editor agree.
+			await editor.document.save();
+		}
+		const ctx = await this.lineContext(editor);
+		if (!ctx) {
+			return;
+		}
+		const { doc, repository, parent, original, changes } = ctx;
+		if (parent.immutable) {
+			window.showWarningMessage(l10n.t('The parent change {0} is immutable.', shortId(parent.changeId)));
+			return;
+		}
+		const selected = select(changes, doc);
+		if (selected.length === 0) {
+			window.showInformationMessage(l10n.t('The selection does not contain any changes.'));
+			return;
+		}
+		const content = applyLineChanges(original, doc, selected);
+		const rel = relativePath(repository.root, doc.uri.fsPath);
+		const lines = selected.reduce((n, c) => n + Math.max(c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1, 1), 0);
+		await this.mutate(repository, l10n.t('Moving lines to parent…'),
+			() => repository.jj.squashFileContent('@', '@-', rel, content),
+			l10n.t('Moved {0} line(s) of {1} into {2}.', lines, path.basename(rel), shortId(parent.changeId)));
+		editor.selections = [new Selection(selected[0].modifiedStartLineNumber, 0, selected[0].modifiedStartLineNumber, 0)];
+	}
+
+	/** Revert lines in the editor to the parent's version (an editor edit; undo with Ctrl+Z). */
+	private async discardLines(editor: TextEditor, select: (changes: LineChange[], doc: typeof editor.document) => LineChange[]): Promise<void> {
+		const ctx = await this.lineContext(editor);
+		if (!ctx) {
+			return;
+		}
+		const { doc, original, changes } = ctx;
+		const discard = new Set(select(changes, doc));
+		if (discard.size === 0) {
+			window.showInformationMessage(l10n.t('The selection does not contain any changes.'));
+			return;
+		}
+		const content = applyLineChanges(original, doc, changes.filter(c => !discard.has(c)));
+		const visible = editor.visibleRanges[0];
+		const edit = new WorkspaceEdit();
+		edit.replace(doc.uri, new Range(0, 0, doc.lineCount, 0), content);
+		await workspace.applyEdit(edit);
+		await doc.save();
+		if (visible) {
+			editor.revealRange(visible);
+		}
 	}
 
 	// --- Helpers ------------------------------------------------------------------------------

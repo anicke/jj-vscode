@@ -6,7 +6,7 @@
 import * as assert from 'assert';
 import * as path from 'path';
 import * as fs from 'fs';
-import { commands, extensions, Range, Uri, window, workspace, WorkspaceEdit } from 'vscode';
+import { commands, extensions, Range, Selection, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
 import { Resource } from '../../repository';
@@ -118,6 +118,33 @@ test('resolve a conflict in the merge editor (code --wait --merge, via jj resolv
 	await waitFor('conflict gone', () => repository.conflictsGroup.resourceStates.length === 0);
 	assert.equal(fs.readFileSync(file, 'utf8'), 'merged by test\n');
 	assert.ok(!repository.workingCopy?.conflict);
+});
+
+test('move selected lines to the parent, then discard the rest from the editor', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'lines.txt');
+
+	await jj.new();
+	fs.writeFileSync(file, '1\n2\n3\n4\n5\n');
+	await jj.commit('lines parent');
+	fs.writeFileSync(file, '1\nTWO\n3\n4\nFIVE\n');
+	await repository.refresh();
+
+	const editor = await window.showTextDocument(Uri.file(file));
+	editor.selections = [new Selection(1, 0, 1, 0)]; // line 2
+	await commands.executeCommand('jj.moveSelectedToParent');
+
+	const [parent] = await jj.getCommits('@-');
+	assert.equal(parent.description, 'lines parent\n');
+	assert.equal((await jj.show(parent.commitId, 'lines.txt'))?.toString(), '1\nTWO\n3\n4\n5\n');
+	assert.equal(fs.readFileSync(file, 'utf8'), '1\nTWO\n3\n4\nFIVE\n', 'file on disk unchanged');
+
+	editor.selections = [new Selection(4, 0, 4, 0)]; // line 5
+	await commands.executeCommand('jj.discardSelectedRanges');
+	assert.equal(fs.readFileSync(file, 'utf8'), '1\nTWO\n3\n4\n5\n');
+	await repository.refresh();
+	assert.deepEqual(repository.workingCopyGroup.resourceStates.length, 0, 'nothing left in @');
 });
 
 export async function run(): Promise<void> {

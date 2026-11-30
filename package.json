@@ -236,6 +236,30 @@
 				"title": "Resolve Conflicts…",
 				"category": "jj",
 				"icon": "$(git-merge)"
+			},
+			{
+				"command": "jj.moveSelectedToParent",
+				"title": "Move Selected Lines to Parent (@-)",
+				"category": "jj",
+				"icon": "$(arrow-down)"
+			},
+			{
+				"command": "jj.moveChangeToParent",
+				"title": "Move to Parent (@-)",
+				"category": "jj",
+				"icon": "$(arrow-down)"
+			},
+			{
+				"command": "jj.discardSelectedRanges",
+				"title": "Discard Selected Line Changes",
+				"category": "jj",
+				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.discardChange",
+				"title": "Discard Change",
+				"category": "jj",
+				"icon": "$(discard)"
 			}
 		],
 		"views": {
@@ -348,6 +372,22 @@
 				},
 				{
 					"command": "jj.change.resolve",
+					"when": "false"
+				},
+				{
+					"command": "jj.moveSelectedToParent",
+					"when": "editorIsOpen && resourceScheme == file && jj.hasRepository"
+				},
+				{
+					"command": "jj.discardSelectedRanges",
+					"when": "editorIsOpen && resourceScheme == file && jj.hasRepository"
+				},
+				{
+					"command": "jj.moveChangeToParent",
+					"when": "false"
+				},
+				{
+					"command": "jj.discardChange",
 					"when": "false"
 				}
 			],
@@ -585,6 +625,28 @@
 					"group": "2_rewrite@0",
 					"when": "view == jj.changes && viewItem =~ /\\bconflict\\b/"
 				}
+			],
+			"editor/context": [
+				{
+					"command": "jj.moveSelectedToParent",
+					"group": "2_jj@1",
+					"when": "resourceScheme == file && jj.hasRepository && !isInDiffLeftEditor"
+				},
+				{
+					"command": "jj.discardSelectedRanges",
+					"group": "2_jj@2",
+					"when": "resourceScheme == file && jj.hasRepository && !isInDiffLeftEditor"
+				}
+			],
+			"scm/change/title": [
+				{
+					"command": "jj.moveChangeToParent",
+					"when": "originalResource =~ /^jj:/"
+				},
+				{
+					"command": "jj.discardChange",
+					"when": "originalResource =~ /^jj:/"
+				}
 			]
 		},
 		"keybindings": [
@@ -734,5 +796,8 @@
 		"@vscode/test-electron": "^3.1.0",
 		"esbuild": "^0.25.0",
 		"typescript": "^5.8.0"
+	},
+	"dependencies": {
+		"diff": "^9.0.0"
 	}
 }

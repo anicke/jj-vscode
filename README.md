@@ -2,7 +2,7 @@
 
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
-Status: **Phase 1 done, Phase 2 mostly done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
+Status: **Phases 1 and 2 done** (askpass for interactive git auth still open). Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
 
 ## What works
 
@@ -12,6 +12,11 @@ Status: **Phase 1 done, Phase 2 mostly done.** Requires jj ≥ 0.44 on `PATH` (o
 - Per-file: open diff, discard (`jj restore --changes-in`), move to parent / back
   (`jj squash --from/--into`, always non-interactive: `--keep-emptied --use-destination-message`).
 - Quick diff gutters and diff editors via a read-only `jj:` file system (`jj file show`).
+- **Move selected lines to the parent** (jj's answer to "stage selected ranges"): editor
+  context menu, or the ↓ button on a hunk in the quick diff peek. Runs `jj squash -i` with a
+  tiny on-the-fly diff-editor tool, so only those lines move into @-; the file on disk is not
+  touched. **Discard Selected Line Changes** reverts lines in the editor to the parent's
+  version (a normal editor edit, so Ctrl+Z works).
 - Explorer decorations (M/A/D/R/C/!).
 - **jj Changes view**: `jj log` (your `revsets.log`, or `jj.log.revset`) as a list; each
   change expands to its files with diffs. Icons mark @, immutable, merges and conflicts.
@@ -58,6 +63,8 @@ Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
 |---|---|---|
 | `src/jj.ts` | jj CLI runner, JSON templates, serialized command queue | role of `git.ts`, new code |
 | `src/changesView.ts` | jj Changes tree + drag-and-drop rebase | new |
+| `src/lineDiff.ts` | line diff in VS Code's LineChange shape (jsdiff) | new |
+| `src/staging.ts` | apply/intersect line changes | vendored subset of `staging.ts` |
 | `src/undoStack.ts` | undo/redo rebuilt from the op log | new |
 | `src/repository.ts` | SourceControl, resource groups, quick diff, watchers | role of `repository.ts`, new code |
 | `src/model.ts` | repo discovery and lifecycle | shape of `model.ts`, new code |
@@ -79,4 +86,3 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 - Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
   only (no between-row drop zones). A webview graph can replace it.
 - No askpass integration yet for interactive git credentials during fetch/push.
-- Rest of Phase 2: moving selected lines into the parent (line-level squash).

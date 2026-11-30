@@ -7,6 +7,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { spawn } from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 export interface Logger {
@@ -213,6 +215,8 @@ export interface ExecOptions {
 	ignoreWorkingCopy?: boolean;
 	/** Return stdout as raw bytes (for file contents). */
 	binary?: boolean;
+	/** Extra environment variables. */
+	env?: Record<string, string>;
 }
 
 export interface ExecResult<T extends string | Buffer = string> {
@@ -247,7 +251,7 @@ export class Jj {
 		const fullArgs = [...Jj.GLOBAL_ARGS, ...(options.ignoreWorkingCopy ? ['--ignore-working-copy'] : []), ...args];
 		const start = Date.now();
 		try {
-			const result = await execRaw(this.jjPath, fullArgs, cwd, !!options.binary);
+			const result = await execRaw(this.jjPath, fullArgs, cwd, !!options.binary, options.env);
 			this.logger.trace(`> jj ${args.join(' ')} [${Date.now() - start}ms]`);
 			return result;
 		} catch (err) {
@@ -261,12 +265,12 @@ export class Jj {
 	}
 }
 
-function execRaw(file: string, args: string[], cwd: string, binary: boolean): Promise<ExecResult<string | Buffer>> {
+function execRaw(file: string, args: string[], cwd: string, binary: boolean, extraEnv: Record<string, string> = {}): Promise<ExecResult<string | Buffer>> {
 	return new Promise((resolve, reject) => {
 		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a credential
 		// prompt would hang forever. Credential helpers (gh, libsecret, ssh-agent) still work.
 		// TODO: askpass integration like VS Code's git extension (askpass.ts) for interactive auth.
-		const env = { ...process.env, JJ_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0' };
+		const env = { ...process.env, JJ_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0', ...extraEnv };
 		const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		const out: Buffer[] = [];
 		const err: Buffer[] = [];
@@ -453,6 +457,38 @@ export class JjRepository {
 				return false;
 			}
 			throw err;
+		}
+	}
+
+	/**
+	 * Make `relPath` in `into` have exactly `content`, taking the difference from `from`
+	 * (normally @ → @-), via `jj squash -i` with a diff-editor tool defined on the command line.
+	 * The tool is a tiny Node script run with this process's own runtime (VS Code's Electron in
+	 * the extension host, hence ELECTRON_RUN_AS_NODE). @'s tree and the files on disk are not
+	 * changed: the moved lines simply stop being part of @'s diff.
+	 */
+	async squashFileContent(from: string, into: string, relPath: string, content: string | Uint8Array): Promise<void> {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-squash-'));
+		try {
+			const contentFile = path.join(dir, 'content');
+			const script = path.join(dir, 'tool.js');
+			fs.writeFileSync(contentFile, content);
+			fs.writeFileSync(script, [
+				'const fs = require("fs"), path = require("path");',
+				'const [right, content, rel] = process.argv.slice(2);',
+				'const target = path.join(right, rel);',
+				'fs.mkdirSync(path.dirname(target), { recursive: true });',
+				'fs.copyFileSync(content, target);',
+			].join('\n'));
+			const tool = 'jj-vscode-move';
+			await this.exec([
+				`--config=merge-tools.${tool}.program=${JSON.stringify(process.execPath)}`,
+				`--config=merge-tools.${tool}.edit-args=${JSON.stringify([script, '$right', contentFile, relPath])}`,
+				'squash', '--interactive', '--tool', tool, '--keep-emptied', '--use-destination-message',
+				'--from', rev(from), '--into', rev(into), '--', fileset(relPath),
+			], { env: { ELECTRON_RUN_AS_NODE: '1' } });
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
 		}
 	}
 

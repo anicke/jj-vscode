@@ -11,6 +11,7 @@ import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, operationLabel } from '../undoStack';
+import { computeLineChanges } from '../lineDiff';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
 
@@ -379,4 +380,48 @@ test('resolveWith: external merge program resolves, or leaves the conflict when 
 	const wc = await repo.getWorkingCopy();
 	assert.ok(!wc.conflict);
 	assert.equal(read(root, 'f.txt'), 'merged\n');
+});
+
+// --- Phase 2: line-level changes ------------------------------------------------------------
+
+test('computeLineChanges uses VS Code LineChange conventions', () => {
+	// modification of line 2
+	assert.deepEqual(computeLineChanges('1\n2\n3\n', '1\nTWO\n3\n'),
+		[{ originalStartLineNumber: 2, originalEndLineNumber: 2, modifiedStartLineNumber: 2, modifiedEndLineNumber: 2 }]);
+	// insertion after line 1
+	assert.deepEqual(computeLineChanges('1\n3\n', '1\n2\n3\n'),
+		[{ originalStartLineNumber: 1, originalEndLineNumber: 0, modifiedStartLineNumber: 2, modifiedEndLineNumber: 2 }]);
+	// insertion at the top
+	assert.deepEqual(computeLineChanges('1\n', '0\n1\n'),
+		[{ originalStartLineNumber: 0, originalEndLineNumber: 0, modifiedStartLineNumber: 1, modifiedEndLineNumber: 1 }]);
+	// deletion of lines 2-3
+	assert.deepEqual(computeLineChanges('1\n2\n3\n4\n', '1\n4\n'),
+		[{ originalStartLineNumber: 2, originalEndLineNumber: 3, modifiedStartLineNumber: 1, modifiedEndLineNumber: 0 }]);
+	// two separate hunks; CRLF vs LF is not a change
+	assert.equal(computeLineChanges('1\r\n2\r\n3\r\n4\r\n5\r\n', '1\nTWO\n3\n4\nFIVE\n').length, 2);
+	assert.deepEqual(computeLineChanges('a\n', 'a\n'), []);
+});
+
+test('squashFileContent moves exactly the given content into the parent', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', '1\n2\n3\n4\n5\n');
+	write(root, 'g.txt', 'x\n');
+	fs.mkdirSync(path.join(root, 'sub'));
+	await repo.commit('parent');
+	write(root, 'f.txt', '1\nTWO\n3\n4\nFIVE\n');
+	write(root, 'g.txt', 'y\n');
+	write(root, 'sub/new.txt', 'new\n');
+
+	await repo.squashFileContent('@', '@-', 'f.txt', '1\nTWO\n3\n4\n5\n');
+	const [parent] = await repo.getCommits('@-');
+	assert.equal(parent.description, 'parent\n', 'parent keeps its description');
+	assert.equal((await repo.show(parent.commitId, 'f.txt'))?.toString(), '1\nTWO\n3\n4\n5\n');
+	assert.equal((await repo.show(parent.commitId, 'g.txt'))?.toString(), 'x\n', 'other files untouched');
+	assert.equal(read(root, 'f.txt'), '1\nTWO\n3\n4\nFIVE\n', 'working copy unchanged on disk');
+	const wc = await repo.getWorkingCopy();
+	assert.deepEqual((await repo.getChanges(wc.commitId)).map(c => c.path).sort(), ['f.txt', 'g.txt', path.join('sub', 'new.txt')]);
+
+	// A new file in a new directory can be moved too.
+	await repo.squashFileContent('@', '@-', path.join('sub', 'new.txt'), 'new\n');
+	assert.equal((await repo.show((await repo.getCommits('@-'))[0].commitId, path.join('sub', 'new.txt')))?.toString(), 'new\n');
 });
