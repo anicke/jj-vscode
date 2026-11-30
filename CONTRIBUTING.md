@@ -27,8 +27,9 @@ npm run test:integration  # drives the extension in real VS Code
   (what CI uses). On a headless machine run them under `xvfb-run`.
 - `JJ_PATH` selects a different jj binary for both.
 
-CI runs typecheck and backend tests on Linux, macOS and Windows against jj 0.44.0 (the oldest
-supported) and the latest release, and the integration tests on Linux.
+CI runs typecheck and backend tests against jj 0.44.0 (the oldest supported) and the latest
+release, and the integration tests on Linux. Pull requests run on Linux and Windows; pushes to
+`main` (and manual runs) also run macOS, whose runners are often scarce.
 
 ## Principles
 
