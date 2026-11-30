@@ -42,7 +42,9 @@ on Linux and macOS.
   ssh-agent keep working as usual.
 - **Conflicts**: conflicted files in @ open in VS Code's 3-way merge editor
   (`jj resolve` with an on-the-fly merge tool that runs `code --wait --merge`). Closing the
-  editor without completing the merge keeps the conflict. For a conflicted change elsewhere,
+  editor without completing the merge keeps the conflict; the progress notification can cancel a
+  resolve whose editor never appeared. VS Code installed from a tarball (no setuid
+  `chrome-sandbox`) needs `"jj.mergeEditor.cliArgs": ["--no-sandbox"]`. For a conflicted change elsewhere,
   "Resolve Conflicts…" runs `jj new <change>` so you resolve on top of it (the jj way).
 - **jj Operations view**: the op log, with undo/redo state; per-op "Undo this operation"
   (`jj op revert`), "Restore to here" (`jj op restore`), and click to `jj op show`.

@@ -39,9 +39,14 @@ async function main(): Promise<void> {
 		'git.enabled': false,
 		'security.workspace.trust.enabled': false,
 		'workbench.startupEditor': 'none',
+		// A downloaded VS Code has no setuid chrome-sandbox, so the short-lived Electron process the
+		// `code` CLI starts would crash; the test instance itself runs with --no-sandbox too.
+		'jj.mergeEditor.cliArgs': ['--no-sandbox'],
 	}));
 
-	const installed = process.env.VSCODE_EXECUTABLE ?? (fs.existsSync('/usr/share/code/code') ? '/usr/share/code/code' : undefined);
+	// JJ_VSCODE_TEST_DOWNLOAD=1 forces a downloaded VS Code (what CI uses) even if one is installed.
+	const installed = process.env.JJ_VSCODE_TEST_DOWNLOAD ? undefined
+		: process.env.VSCODE_EXECUTABLE ?? (fs.existsSync('/usr/share/code/code') ? '/usr/share/code/code' : undefined);
 
 	await runTests({
 		vscodeExecutablePath: installed,

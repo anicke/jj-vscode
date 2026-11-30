@@ -24,6 +24,7 @@ export class JjError extends Error {
 		readonly args: string[],
 		readonly exitCode: number | null,
 		readonly stderr: string,
+		readonly cancelled = false,
 	) {
 		super(message);
 	}
@@ -217,6 +218,8 @@ export interface ExecOptions {
 	binary?: boolean;
 	/** Extra environment variables. */
 	env?: Record<string, string>;
+	/** Kill the jj process when aborted (it rejects with a JjError marked `cancelled`). */
+	signal?: AbortSignal;
 }
 
 export interface ExecResult<T extends string | Buffer = string> {
@@ -254,7 +257,7 @@ export class Jj {
 		const fullArgs = [...Jj.GLOBAL_ARGS, ...(options.ignoreWorkingCopy ? ['--ignore-working-copy'] : []), ...args];
 		const start = Date.now();
 		try {
-			const result = await execRaw(this.jjPath, fullArgs, cwd, !!options.binary, options.env);
+			const result = await execRaw(this.jjPath, fullArgs, cwd, !!options.binary, options.env, options.signal);
 			this.logger.trace(`> jj ${args.join(' ')} [${Date.now() - start}ms]`);
 			return result;
 		} catch (err) {
@@ -268,19 +271,52 @@ export class Jj {
 	}
 }
 
-function execRaw(file: string, args: string[], cwd: string, binary: boolean, extraEnv: Record<string, string> = {}): Promise<ExecResult<string | Buffer>> {
+function execRaw(file: string, args: string[], cwd: string, binary: boolean, extraEnv: Record<string, string> = {}, signal?: AbortSignal): Promise<ExecResult<string | Buffer>> {
 	return new Promise((resolve, reject) => {
 		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a credential
 		// prompt would hang forever. Credential helpers (gh, libsecret, ssh-agent) still work.
 		// TODO: askpass integration like VS Code's git extension (askpass.ts) for interactive auth.
 		const env = { ...process.env, JJ_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0', ...extraEnv };
-		const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+		// Cancellable commands get their own process group (POSIX) so cancelling also kills the
+		// programs jj started (e.g. a merge tool), which would otherwise be orphaned and keep
+		// jj's pipes open.
+		const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: !!signal && process.platform !== 'win32' });
+		const onAbort = () => {
+			if (child.pid === undefined) {
+				return;
+			}
+			if (process.platform === 'win32') {
+				spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
+			} else {
+				try {
+					process.kill(-child.pid, 'SIGTERM');
+				} catch {
+					child.kill();
+				}
+			}
+			child.stdout.destroy();
+			child.stderr.destroy();
+		};
+		signal?.addEventListener('abort', onAbort, { once: true });
+		if (signal) {
+			// After a cancel, settle on exit; don't wait for pipes a grandchild might still hold.
+			child.on('exit', code => {
+				if (signal.aborted) {
+					reject(new JjError('Cancelled', args, code, '', true));
+				}
+			});
+		}
 		const out: Buffer[] = [];
 		const err: Buffer[] = [];
 		child.stdout.on('data', (b: Buffer) => out.push(b));
 		child.stderr.on('data', (b: Buffer) => err.push(b));
 		child.on('error', e => reject(new JjError(`Failed to run ${file}: ${e.message}`, args, null, e.message)));
 		child.on('close', code => {
+			signal?.removeEventListener('abort', onAbort);
+			if (signal?.aborted) {
+				reject(new JjError('Cancelled', args, code, '', true));
+				return;
+			}
 			const stdout = Buffer.concat(out);
 			const stderr = Buffer.concat(err).toString('utf8');
 			if (code === 0) {
@@ -448,7 +484,7 @@ export class JjRepository {
 	 * jj pre-fills `output` with git-style conflict markers; if the program leaves it unchanged
 	 * (merge abandoned), jj keeps the conflict and this returns false.
 	 */
-	async resolveWith(program: string, programArgs: string[], paths: string[]): Promise<boolean> {
+	async resolveWith(program: string, programArgs: string[], paths: string[], signal?: AbortSignal): Promise<boolean> {
 		const tool = 'jj-vscode-merge';
 		const config = [
 			`--config=merge-tools.${tool}.program=${JSON.stringify(program)}`,
@@ -457,10 +493,11 @@ export class JjRepository {
 			`--config=merge-tools.${tool}.conflict-marker-style="git"`,
 		];
 		try {
-			await this.exec([...config, 'resolve', '--tool', tool, '--', ...paths.map(fileset)]);
+			await this.exec([...config, 'resolve', '--tool', tool, '--', ...paths.map(fileset)], { signal });
 			return true;
 		} catch (err) {
-			if (err instanceof JjError && /unchanged or empty after the editor quit/.test(err.stderr)) {
+			// Cancelled: jj writes nothing until the merge program exits, so killing it is safe.
+			if (err instanceof JjError && (err.cancelled || /unchanged or empty after the editor quit/.test(err.stderr))) {
 				return false;
 			}
 			throw err;

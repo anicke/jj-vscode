@@ -580,14 +580,21 @@ export class CommandCenter implements Disposable {
 			return;
 		}
 		const repository = resources[0].repository;
-		const { program, args } = mergeCli(this.userDataDir);
+		const { program, args } = mergeCli(this.userDataDir, workspace.getConfiguration('jj').get<string[]>('mergeEditor.cliArgs', []));
 		await workspace.saveAll(false);
 
 		const names = resources.map(r => path.basename(r.change.path)).join(', ');
 		const resolved = await window.withProgress({
 			location: ProgressLocation.Notification,
 			title: l10n.t('Resolving {0}: use "Complete Merge" in the merge editor, or close it to keep the conflict.', names),
-		}, () => repository.jj.resolveWith(program, args, paths(repository, resources)));
+			// If the merge editor never shows up (e.g. the `code` CLI cannot start), don't leave jj
+			// waiting forever while it holds the repository's command queue.
+			cancellable: true,
+		}, (_progress, token) => {
+			const abort = new AbortController();
+			token.onCancellationRequested(() => abort.abort());
+			return repository.jj.resolveWith(program, args, paths(repository, resources), abort.signal);
+		});
 
 		await repository.refresh();
 		if (resolved) {
@@ -829,9 +836,9 @@ function describeCommit(commit: JjCommit): string {
  * finds the running instance by user data dir, so pass ours explicitly (it differs from the
  * default for portable installs, `--user-data-dir`, and tests).
  */
-export function mergeCli(userDataDir: string | undefined): { program: string; args: string[] } {
+export function mergeCli(userDataDir: string | undefined, extraArgs: string[] = []): { program: string; args: string[] } {
 	const target = !process.env.VSCODE_IPC_HOOK_CLI && userDataDir ? ['--user-data-dir', userDataDir] : [];
-	return { program: findCodeCli(), args: ['--wait', '--reuse-window', ...target, '--merge'] };
+	return { program: findCodeCli(), args: [...extraArgs, '--wait', '--reuse-window', ...target, '--merge'] };
 }
 
 /** `<userDataDir>/User/[profiles/<id>/]globalStorage/<ext>` → `<userDataDir>`. */

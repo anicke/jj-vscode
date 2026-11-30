@@ -371,6 +371,15 @@ test('resolveWith: external merge program resolves, or leaves the conflict when 
 	assert.equal(await repo.resolveWith(process.execPath, [tool], ['f.txt']), false);
 	assert.ok((await repo.getWorkingCopy()).conflict);
 
+	// A merge program that never exits (e.g. the merge editor never appeared): cancelling kills
+	// jj, which has written nothing yet, so the conflict is untouched.
+	const hang = path.join(path.dirname(tool), 'hang.js');
+	fs.writeFileSync(hang, 'setInterval(() => {}, 1000);');
+	const abort = new AbortController();
+	setTimeout(() => abort.abort(), 500);
+	assert.equal(await repo.resolveWith(process.execPath, [hang], ['f.txt'], abort.signal), false);
+	assert.ok((await repo.getWorkingCopy()).conflict, 'still conflicted after cancel');
+
 	process.env.RESOLVE = '1';
 	try {
 		assert.equal(await repo.resolveWith(process.execPath, [tool], ['f.txt']), true);

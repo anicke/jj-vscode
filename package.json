@@ -750,6 +750,15 @@
 					"type": "boolean",
 					"default": true,
 					"description": "Prompt in VS Code for git credentials and SSH passphrases during jj git fetch/push (via GIT_ASKPASS / SSH_ASKPASS)."
+				},
+				"jj.mergeEditor.cliArgs": {
+					"type": "array",
+					"items": {
+						"type": "string"
+					},
+					"default": [],
+					"scope": "machine",
+					"markdownDescription": "Extra arguments for the `code` CLI that opens the merge editor during `jj resolve`. For VS Code installed from a tarball (where `chrome-sandbox` is not setuid root), use `[\"--no-sandbox\"]`."
 				}
 			}
 		},
