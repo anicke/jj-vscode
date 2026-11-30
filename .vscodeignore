@@ -1,5 +1,6 @@
 **
 !dist/main.js
+!dist/askpass-main.js
 !package.json
 !README.md
 !LICENSE

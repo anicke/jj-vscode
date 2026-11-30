@@ -4,6 +4,7 @@
 
 import { ExtensionContext, l10n, window, workspace } from 'vscode';
 import { ChangesView } from './changesView';
+import { Askpass } from './askpass';
 import { CommandCenter, userDataDirFrom } from './commands';
 import { JjDecorationProvider } from './decorationProvider';
 import { JjFileSystemProvider } from './fileSystemProvider';
@@ -37,6 +38,13 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 			void window.showWarningMessage(l10n.t('jj was not found. Install it or set "jj.path".'));
 		}
 		return undefined;
+	}
+
+	// Credential prompts for jj git fetch/push (git's GIT_ASKPASS, ssh's SSH_ASKPASS).
+	const askpass = await Askpass.create(context.globalStorageUri.fsPath, context.asAbsolutePath('dist/askpass-main.js'), logger);
+	if (askpass) {
+		context.subscriptions.push(askpass);
+		jj.gitEnv = () => askpass.getEnv();
 	}
 
 	const model = new Model(jj, logger, context.workspaceState);

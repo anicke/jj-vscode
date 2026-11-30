@@ -29,8 +29,9 @@ const options = test
 		sourcemap: true,
 	}
 	: {
-		entryPoints: ['src/main.ts'],
-		outfile: 'dist/main.js',
+		// askpass-main runs outside VS Code (spawned by git via askpass.sh), so it is its own bundle.
+		entryPoints: { main: 'src/main.ts', 'askpass-main': 'src/askpass-main.ts' },
+		outdir: 'dist',
 		bundle: true,
 		platform: 'node',
 		format: 'cjs',

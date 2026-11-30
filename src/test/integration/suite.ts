@@ -5,7 +5,10 @@
 
 import * as assert from 'assert';
 import * as path from 'path';
+import { execFileSync } from 'child_process';
 import * as fs from 'fs';
+import * as http from 'http';
+import * as vscode from 'vscode';
 import { commands, extensions, Range, Selection, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
@@ -145,6 +148,41 @@ test('move selected lines to the parent, then discard the rest from the editor',
 	assert.equal(fs.readFileSync(file, 'utf8'), '1\nTWO\n3\n4\n5\n');
 	await repository.refresh();
 	assert.deepEqual(repository.workingCopyGroup.resourceStates.length, 0, 'nothing left in @');
+});
+
+test('askpass: git credential prompts during fetch are answered from a VS Code input box', async ({ model }) => {
+	const repository = model.repositories[0];
+
+	// A remote that always demands Basic auth and records what it receives.
+	const auth: string[] = [];
+	const server = http.createServer((req, res) => {
+		auth.push(req.headers.authorization ?? '');
+		res.writeHead(401, { 'WWW-Authenticate': 'Basic realm="test"' });
+		res.end();
+	});
+	await new Promise<void>(r => server.listen(0, '127.0.0.1', r));
+	const port = (server.address() as { port: number }).port;
+	execFileSync(process.env.JJ_PATH || 'jj', ['git', 'remote', 'add', 'authtest', `http://127.0.0.1:${port}/repo.git`], { cwd: repository.root });
+
+	// Stand in for the user typing into the input boxes.
+	const prompts: string[] = [];
+	const original = vscode.window.showInputBox;
+	(vscode.window as { showInputBox: unknown }).showInputBox = async (options?: vscode.InputBoxOptions) => {
+		prompts.push(`${options?.placeHolder} | ${options?.prompt} | password=${!!options?.password}`);
+		return /password/i.test(options?.placeHolder ?? '') ? 'hunter2' : 'jjuser';
+	};
+	try {
+		await repository.jj.gitFetchRemote('authtest').catch(() => undefined); // the fake server never succeeds
+	} finally {
+		(vscode.window as { showInputBox: unknown }).showInputBox = original;
+		server.close();
+		execFileSync(process.env.JJ_PATH || 'jj', ['git', 'remote', 'remove', 'authtest'], { cwd: repository.root });
+	}
+
+	assert.equal(prompts.length, 2, `prompts: ${JSON.stringify(prompts)}`);
+	assert.match(prompts[0], /^Username .*password=false/);
+	assert.match(prompts[1], /^Password .*password=true/);
+	assert.ok(auth.includes('Basic ' + Buffer.from('jjuser:hunter2').toString('base64')), `server saw: ${JSON.stringify(auth)}`);
 });
 
 export async function run(): Promise<void> {

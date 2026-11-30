@@ -2,7 +2,7 @@
 
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
-Status: **Phases 1 and 2 done** (askpass for interactive git auth still open). Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
+Status: **Phases 1 and 2 done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
 
 ## What works
 
@@ -32,8 +32,11 @@ Status: **Phases 1 and 2 done** (askpass for interactive git auth still open). R
   - Push a change: pushes its bookmarks, or creates `push-<change id>` for it.
 - **Fetch / Push** (SCM and Changes view title bars): `jj git fetch`; push always runs
   `jj git push --dry-run` first and shows exactly what will move (and whether it is a force
-  push) before asking. Git credential prompts are disabled (`GIT_TERMINAL_PROMPT=0`), so auth
-  must come from a credential helper or ssh-agent for now.
+  push) before asking.
+- **Credentials**: when git needs a username/password, or ssh needs a key passphrase or host
+  confirmation, VS Code asks in an input box (`GIT_ASKPASS` / `SSH_ASKPASS`, adapted from the
+  git extension's askpass). Disable with `jj.useIntegratedAskPass`. Credential helpers and
+  ssh-agent keep working as usual.
 - **Conflicts**: conflicted files in @ open in VS Code's 3-way merge editor
   (`jj resolve` with an on-the-fly merge tool that runs `code --wait --merge`). Closing the
   editor without completing the merge keeps the conflict. For a conflicted change elsewhere,
@@ -72,6 +75,7 @@ Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
 | `src/fileSystemProvider.ts` | `jj:` read-only FS | adapted from `fileSystemProvider.ts` |
 | `src/uri.ts` | `jj:` URIs | adapted from `uri.ts` |
 | `src/decorationProvider.ts` | file decorations | approach of `decorationProvider.ts` |
+| `src/askpass.ts`, `src/askpass-main.ts`, `src/ipc/*` | credential prompts for git/ssh | adapted from `askpass*.ts`, `ipc/*` |
 | `src/decorators.ts`, `src/util.ts` | helpers | vendored (util is a subset) |
 
 Files derived from VS Code keep Microsoft's MIT header; see `THIRD_PARTY_LICENSE-vscode.txt`.
@@ -85,4 +89,4 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 - `ui.editor="false"` guard is POSIX-only (Windows needs a different no-op editor).
 - Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
   only (no between-row drop zones). A webview graph can replace it.
-- No askpass integration yet for interactive git credentials during fetch/push.
+- SSH askpass is wired the same way as HTTPS but only the HTTPS path has an automated test.

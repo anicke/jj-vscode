@@ -731,6 +731,11 @@
 					"type": "boolean",
 					"default": true,
 					"description": "Offer to disable VS Code's built-in Git extension for workspaces with colocated jj+git repositories."
+				},
+				"jj.useIntegratedAskPass": {
+					"type": "boolean",
+					"default": true,
+					"description": "Prompt in VS Code for git credentials and SSH passphrases during jj git fetch/push (via GIT_ASKPASS / SSH_ASKPASS)."
 				}
 			}
 		},

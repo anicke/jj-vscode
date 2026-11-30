@@ -235,6 +235,9 @@ export class Jj {
 		'--config=ui.editor="false"',
 	];
 
+	/** Extra environment for commands that talk to git remotes (askpass); set by the extension. */
+	gitEnv: () => Record<string, string> = () => ({});
+
 	constructor(readonly jjPath: string, readonly version: string, private readonly logger: Logger) { }
 
 	static async find(hint: string | null | undefined, logger: Logger): Promise<Jj> {
@@ -424,7 +427,11 @@ export class JjRepository {
 
 	/** Returns jj's summary of what was fetched (stderr). */
 	async gitFetch(): Promise<string> {
-		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch'])).stderr);
+		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch'], { env: this.jj.gitEnv() })).stderr);
+	}
+
+	async gitFetchRemote(remote: string): Promise<string> {
+		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch', '--remote', remote], { env: this.jj.gitEnv() })).stderr);
 	}
 
 	async gitPush(target: PushTarget, dryRun: boolean): Promise<PushPlan> {
@@ -432,7 +439,7 @@ export class JjRepository {
 			...(target.bookmarks ?? []).flatMap(b => ['-b', b]),
 			...(target.changes ?? []).flatMap(c => ['-c', rev(c)]),
 			...(dryRun ? ['--dry-run'] : [])];
-		return this.run(async () => parsePushOutput((await this.jj.exec(this.root, args)).stderr));
+		return this.run(async () => parsePushOutput((await this.jj.exec(this.root, args, { env: this.jj.gitEnv() })).stderr));
 	}
 
 	/**
