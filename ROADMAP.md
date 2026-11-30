@@ -21,8 +21,12 @@
 
 - **Release**: publisher name, icon, CHANGELOG, a release workflow that publishes tagged
   versions to the VS Code Marketplace and Open VSX (needs tokens from the repository owner).
-- **Gerrit review status**: show review state and votes per change (needs Gerrit's REST API and
-  credentials).
+
+## Out of scope
+
+- **Gerrit review status and votes.** Reviews live in Gerrit's own UI; the extension covers the
+  jj side (upload, *Open in Gerrit*, clean-up after submit). Showing votes would need a Gerrit
+  REST client and credentials.
 
 ## Known limitations
 
