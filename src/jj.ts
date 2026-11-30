@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { FileStatus } from './status';
 
 export interface Logger {
 	trace(message: string): void;
@@ -80,7 +81,7 @@ export function rebaseArgs(mode: RebaseMode, sources: string[], placement: Rebas
 	return ['rebase', ...sources.flatMap(s => [modeFlag, rev(s)]), ...targets.flatMap(t => [placeFlag, rev(t)])];
 }
 
-export type JjFileStatus = 'modified' | 'added' | 'removed' | 'copied' | 'renamed';
+export type JjFileStatus = FileStatus;
 
 export interface JjFileChange {
 	status: JjFileStatus;
@@ -105,7 +106,15 @@ export interface JjOperation {
 // Each record is one line of tab-separated JSON values. `json()` escapes tabs and newlines
 // inside strings, so splitting on '\n' and '\t' is safe.
 
-const COMMIT_TEMPLATE = [
+/** One record per line: the given template expressions, tab-separated. */
+function record(fields: string[]): string {
+	return fields.join(' ++ "\\t" ++ ') + ' ++ "\\n"';
+}
+
+/** A commit's Change-Id / Link trailers as "Key: value" strings (see changeIdFromTrailers). */
+const CHANGE_ID_TRAILERS = 'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value())))';
+
+const COMMIT_TEMPLATE = record([
 	'json(self)',
 	'json(self.conflict())',
 	'json(self.empty())',
@@ -117,15 +126,15 @@ const COMMIT_TEMPLATE = [
 	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.synced(), "", "*"))))',
 	'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))',
 	'json(stringify(format_gerrit_change_id_trailer(self)))',
-	'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value())))',
-].join(' ++ "\\t" ++ ') + ' ++ "\\n"';
+	CHANGE_ID_TRAILERS,
+]);
 
-const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + [
+const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + record([
 	'json(f.status())',
 	'json(f.path().display())',
 	'json(f.source().path().display())',
 	'json(f.target().conflict())',
-].join(' ++ "\\t" ++ ') + ' ++ "\\n").join("")';
+]) + ').join("")';
 
 const OPERATION_TEMPLATE = 'json(self) ++ "\\n"';
 
@@ -194,6 +203,20 @@ export function fileset(relPath: string): string {
 	const posix = relPath.split(path.sep).join('/');
 	return `root-file:"${posix.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
 }
+
+/**
+ * `--config` arguments defining a jj merge/diff tool on the command line, so the user's jj
+ * config is untouched. JSON values are valid TOML for strings, arrays and booleans.
+ */
+function toolConfig(name: string, settings: Record<string, string | string[] | boolean>): string[] {
+	return Object.entries(settings).map(([key, value]) => `--config=merge-tools.${name}.${key}=${JSON.stringify(value)}`);
+}
+
+/** Name of the one-off script tools defined by JjRepository.withScriptTool. */
+const SCRIPT_TOOL = 'jj-vscode-tool';
+
+/** Lets a script tool run on VS Code's Electron binary as plain Node. */
+const RUN_AS_NODE = { ELECTRON_RUN_AS_NODE: '1' };
 
 /** Quote an id for use inside a revset (ids are hex / reverse-hex, but be defensive). */
 function rev(id: string): string {
@@ -375,9 +398,8 @@ export class Jj {
 
 function execRaw(file: string, args: string[], cwd: string, binary: boolean, extraEnv: Record<string, string> = {}, signal?: AbortSignal): Promise<ExecResult<string | Buffer>> {
 	return new Promise((resolve, reject) => {
-		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a credential
-		// prompt would hang forever. Credential helpers (gh, libsecret, ssh-agent) still work.
-		// TODO: askpass integration like VS Code's git extension (askpass.ts) for interactive auth.
+		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a terminal
+		// credential prompt would hang forever. Prompts go through askpass instead (see askpass.ts).
 		// JJ_EDITOR would take precedence over our --config=ui.editor, so drop the user's.
 		const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv };
 		delete env.JJ_EDITOR;
@@ -487,32 +509,35 @@ export class JjRepository {
 	 * Files that `revision` does not change are not in `$left`; their base is the file itself.
 	 */
 	async parentTreeFile(revision: string, relPath: string): Promise<Buffer | undefined> {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-base-'));
-		try {
+		return this.withScriptTool([
+			'const [left, right, rel, out] = process.argv.slice(2);',
+			'const src = path.join(left, rel);',
+			'if (fs.existsSync(src)) fs.copyFileSync(src, out);',
+			// Only changed files are materialized: absent left but present right = added.
+			'else if (fs.existsSync(path.join(right, rel))) fs.writeFileSync(out + ".added", "");',
+		], async (dir, tool) => {
 			const out = path.join(dir, 'out');
-			const script = path.join(dir, 'tool.js');
-			fs.writeFileSync(script, [
-				'const fs = require("fs"), path = require("path");',
-				'const [left, right, rel, out] = process.argv.slice(2);',
-				'const src = path.join(left, rel);',
-				'if (fs.existsSync(src)) fs.copyFileSync(src, out);',
-				// Only changed files are materialized: absent left but present right = added.
-				'else if (fs.existsSync(path.join(right, rel))) fs.writeFileSync(out + ".added", "");',
-			].join('\n'));
-			const tool = 'jj-vscode-base';
-			await this.exec([
-				`--config=merge-tools.${tool}.program=${JSON.stringify(process.execPath)}`,
-				`--config=merge-tools.${tool}.diff-args=${JSON.stringify([script, '$left', '$right', relPath, out])}`,
-				'diff', '-r', rev(revision), '--tool', tool, '--', fileset(relPath),
-			], { ignoreWorkingCopy: true, env: { ELECTRON_RUN_AS_NODE: '1' } });
-
+			await this.exec([...tool('diff-args', ['$left', '$right', relPath, out]),
+				'diff', '-r', rev(revision), '--tool', SCRIPT_TOOL, '--', fileset(relPath)], { ignoreWorkingCopy: true, env: RUN_AS_NODE });
 			if (fs.existsSync(out)) {
 				return fs.readFileSync(out); // changed in `revision`: $left has the merged base
 			}
-			if (fs.existsSync(`${out}.added`)) {
-				return undefined; // added in `revision`: no base
-			}
-			return this.show(revision, relPath); // unchanged: the base is the file itself
+			// Added in `revision`: no base. Unchanged: the base is the file itself.
+			return fs.existsSync(`${out}.added`) ? undefined : this.show(revision, relPath);
+		});
+	}
+
+	/**
+	 * Run `fn` with a temp dir holding a small Node tool script (the given lines, with `fs` and
+	 * `path` in scope). `tool(argsKey, args)` returns the `--config` defining it as SCRIPT_TOOL,
+	 * run on this process's own runtime (Node, or VS Code's Electron with RUN_AS_NODE).
+	 */
+	private async withScriptTool<T>(script: string[], fn: (dir: string, tool: (argsKey: 'diff-args' | 'edit-args', args: string[]) => string[]) => Promise<T>): Promise<T> {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-tool-'));
+		try {
+			const scriptPath = path.join(dir, 'tool.js');
+			fs.writeFileSync(scriptPath, ['const fs = require("fs"), path = require("path");', ...script].join('\n'));
+			return await fn(dir, (argsKey, args) => toolConfig(SCRIPT_TOOL, { program: process.execPath, [argsKey]: [scriptPath, ...args] }));
 		} finally {
 			fs.rmSync(dir, { recursive: true, force: true });
 		}
@@ -606,19 +631,19 @@ export class JjRepository {
 		await this.exec(['bookmark', 'delete', '--', ...names]);
 	}
 
-	/** Returns jj's summary of what was fetched (stderr). */
-	async gitFetch(options: FetchOptions = {}): Promise<string> {
-		const args = ['git', 'fetch', ...(options.remote ? ['--remote', options.remote] : [])];
+	/** Commands that talk to git remotes: run with the askpass environment; jj reports on stderr. */
+	private execRemote(args: string[], options: { silent?: boolean; signal?: AbortSignal } = {}): Promise<string> {
 		return this.run(async () => (await this.jj.exec(this.root, args, { env: this.jj.gitEnv(options.silent), signal: options.signal })).stderr);
 	}
 
-	async gitFetchRemote(remote: string): Promise<string> {
-		return this.gitFetch({ remote });
+	/** Returns jj's summary of what was fetched (stderr). */
+	async gitFetch(options: FetchOptions = {}): Promise<string> {
+		return this.execRemote(['git', 'fetch', ...(options.remote ? ['--remote', options.remote] : [])], options);
 	}
 
 	/** How @'s ancestry relates to trunk(): for the status bar. Read-only, no snapshot. */
 	async syncStatus(): Promise<SyncStatus> {
-		const [trunk] = parseCommits(await this.exec(['log', '--no-graph', '-r', 'trunk()', '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+		const [trunk] = await this.getCommits('trunk()');
 		if (!trunk || trunk.root) {
 			return { behind: 0, ahead: 0 };
 		}
@@ -636,7 +661,7 @@ export class JjRepository {
 			...(target.bookmarks ?? []).flatMap(b => ['-b', b]),
 			...(target.changes ?? []).flatMap(c => ['-c', rev(c)]),
 			...(dryRun ? ['--dry-run'] : [])];
-		return this.run(async () => parsePushOutput((await this.jj.exec(this.root, args, { env: this.jj.gitEnv() })).stderr));
+		return parsePushOutput(await this.execRemote(args));
 	}
 
 	/**
@@ -646,15 +671,14 @@ export class JjRepository {
 	 * (merge abandoned), jj keeps the conflict and this returns false.
 	 */
 	async resolveWith(program: string, programArgs: string[], paths: string[], signal?: AbortSignal): Promise<boolean> {
-		const tool = 'jj-vscode-merge';
-		const config = [
-			`--config=merge-tools.${tool}.program=${JSON.stringify(program)}`,
-			`--config=merge-tools.${tool}.merge-args=${JSON.stringify([...programArgs, '$left', '$right', '$base', '$output'])}`,
-			`--config=merge-tools.${tool}.merge-tool-edits-conflict-markers=true`,
-			`--config=merge-tools.${tool}.conflict-marker-style="git"`,
-		];
+		const config = toolConfig('jj-vscode-merge', {
+			program,
+			'merge-args': [...programArgs, '$left', '$right', '$base', '$output'],
+			'merge-tool-edits-conflict-markers': true,
+			'conflict-marker-style': 'git',
+		});
 		try {
-			await this.exec([...config, 'resolve', '--tool', tool, '--', ...paths.map(fileset)], { signal });
+			await this.exec([...config, 'resolve', '--tool', 'jj-vscode-merge', '--', ...paths.map(fileset)], { signal });
 			return true;
 		} catch (err) {
 			// Cancelled: jj writes nothing until the merge program exits, so killing it is safe.
@@ -673,39 +697,32 @@ export class JjRepository {
 	 * changed: the moved lines simply stop being part of @'s diff.
 	 */
 	async squashFileContent(from: string, into: string, relPath: string, content: string | Uint8Array): Promise<void> {
-		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-squash-'));
-		try {
+		await this.withScriptTool([
+			'const [right, content, rel] = process.argv.slice(2);',
+			'const target = path.join(right, rel);',
+			'fs.mkdirSync(path.dirname(target), { recursive: true });',
+			'fs.copyFileSync(content, target);',
+		], async (dir, tool) => {
 			const contentFile = path.join(dir, 'content');
-			const script = path.join(dir, 'tool.js');
 			fs.writeFileSync(contentFile, content);
-			fs.writeFileSync(script, [
-				'const fs = require("fs"), path = require("path");',
-				'const [right, content, rel] = process.argv.slice(2);',
-				'const target = path.join(right, rel);',
-				'fs.mkdirSync(path.dirname(target), { recursive: true });',
-				'fs.copyFileSync(content, target);',
-			].join('\n'));
-			const tool = 'jj-vscode-move';
-			await this.exec([
-				`--config=merge-tools.${tool}.program=${JSON.stringify(process.execPath)}`,
-				`--config=merge-tools.${tool}.edit-args=${JSON.stringify([script, '$right', contentFile, relPath])}`,
-				'squash', '--interactive', '--tool', tool, '--keep-emptied', '--use-destination-message',
-				'--from', rev(from), '--into', rev(into), '--', fileset(relPath),
-			], { env: { ELECTRON_RUN_AS_NODE: '1' } });
-		} finally {
-			fs.rmSync(dir, { recursive: true, force: true });
-		}
+			await this.exec([...tool('edit-args', ['$right', contentFile, relPath]),
+				'squash', '--interactive', '--tool', SCRIPT_TOOL, '--keep-emptied', '--use-destination-message',
+				'--from', rev(from), '--into', rev(into), '--', fileset(relPath)], { env: RUN_AS_NODE });
+		});
 	}
 
 	// --- Gerrit ---------------------------------------------------------------------------------
 
 	async getGerritConfig(): Promise<GerritConfig> {
-		const out = await this.exec(['config', 'list', '-T', 'name ++ "\\t" ++ json(value) ++ "\\n"'], { ignoreWorkingCopy: true });
+		const out = await this.exec(['config', 'list', '-T', record(['name', 'json(value)'])], { ignoreWorkingCopy: true });
 		const values = new Map(lines(out).map(l => {
 			const tab = l.indexOf('\t');
 			return [l.slice(0, tab), JSON.parse(l.slice(tab + 1))] as [string, unknown];
 		}));
-		const str = (k: string) => typeof values.get(k) === 'string' && (values.get(k) as string).trim() ? (values.get(k) as string).trim() : undefined;
+		const str = (k: string) => {
+			const v = values.get(k);
+			return typeof v === 'string' && v.trim() ? v.trim() : undefined;
+		};
 		return {
 			defaultRemote: str('gerrit.default-remote'),
 			defaultRemoteBranch: str('gerrit.default-remote-branch'),
@@ -728,7 +745,7 @@ export class JjRepository {
 
 	/** Returns jj's report (stderr): "Would push …" / "Pushing …" lines and notes. */
 	async gerritUpload(options: GerritUploadOptions, dryRun: boolean): Promise<string> {
-		return this.run(async () => (await this.jj.exec(this.root, gerritUploadArgs(options, dryRun), { env: this.jj.gitEnv() })).stderr);
+		return this.execRemote(gerritUploadArgs(options, dryRun));
 	}
 
 	/**
@@ -742,7 +759,7 @@ export class JjRepository {
 			return [];
 		}
 		const out = await this.exec(['log', '--no-graph', '-r', `ancestors(trunk(), ${searchDepth}) & ~mutable()`,
-			'-T', 'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value()))) ++ "\\n"'], { ignoreWorkingCopy: true });
+			'-T', record([CHANGE_ID_TRAILERS])], { ignoreWorkingCopy: true });
 		const onTrunk = new Set(lines(out).map(l => changeIdFromTrailers(JSON.parse(l))).filter((x): x is string => !!x));
 		return local.filter(c => onTrunk.has(c.gerritChangeId));
 	}

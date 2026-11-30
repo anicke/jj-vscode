@@ -69,12 +69,11 @@ export function layout(commits: GraphNodeInput[]): GraphLayout {
 		for (const i of incoming) {
 			lines.push({ kind: 'in', from: i, to: lane, color: laneColor[i] });
 		}
-		// Converging lanes are done (including a lane just allocated for a head); the node's lane
-		// continues with its first parent below.
-		for (const i of incoming) {
+		// Converging lanes are done (as is a lane just allocated for a head); the node's lane is
+		// reused for its first parent below.
+		for (const i of [...incoming, lane]) {
 			lanes[i] = null;
 		}
-		lanes[lane] = null;
 
 		// Everyone else passes straight through.
 		lanes.forEach((waiting, i) => {
@@ -130,32 +129,21 @@ export interface RebaseOp {
 export function previewRebase<T extends GraphNodeInput>(commits: T[], op: RebaseOp): T[] {
 	const byId = new Map(commits.map(c => [c.id, { ...c, parents: [...c.parents] }]));
 	const children = (id: string) => [...byId.values()].filter(c => c.parents.includes(id));
-	const ancestors = (id: string): Set<string> => {
+	/** Everything reachable from `id` (including it) by following `next`, within the shown commits. */
+	const reach = (id: string, next: (id: string) => string[]): Set<string> => {
 		const seen = new Set<string>();
 		const stack = [id];
 		while (stack.length) {
 			const x = stack.pop()!;
-			if (seen.has(x) || !byId.has(x)) {
-				continue;
+			if (!seen.has(x) && byId.has(x)) {
+				seen.add(x);
+				stack.push(...next(x));
 			}
-			seen.add(x);
-			stack.push(...byId.get(x)!.parents);
 		}
 		return seen;
 	};
-	const descendants = (id: string): Set<string> => {
-		const seen = new Set<string>();
-		const stack = [id];
-		while (stack.length) {
-			const x = stack.pop()!;
-			if (seen.has(x)) {
-				continue;
-			}
-			seen.add(x);
-			stack.push(...children(x).map(c => c.id));
-		}
-		return seen;
-	};
+	const ancestors = (id: string) => reach(id, x => byId.get(x)!.parents);
+	const descendants = (id: string) => reach(id, x => children(x).map(c => c.id));
 
 	const target = byId.get(op.target);
 	if (!target || op.sources.includes(op.target)) {
@@ -169,15 +157,12 @@ export function previewRebase<T extends GraphNodeInput>(commits: T[], op: Rebase
 		moved = new Set(op.sources);
 		roots = op.sources;
 		// Children left behind are reattached to the nearest ancestors that are not moving.
+		// (remainingParents only follows moving commits, whose parents this loop never changes.)
 		const remainingParents = (id: string): string[] => byId.get(id)!.parents.flatMap(p => moved.has(p) && byId.has(p) ? remainingParents(p) : [p]);
-		const newParentsOf = new Map<string, string[]>();
 		for (const c of byId.values()) {
 			if (!moved.has(c.id) && c.parents.some(p => moved.has(p))) {
-				newParentsOf.set(c.id, unique(c.parents.flatMap(p => moved.has(p) ? remainingParents(p) : [p])));
+				c.parents = unique(c.parents.flatMap(p => moved.has(p) ? remainingParents(p) : [p]));
 			}
-		}
-		for (const [id, parents] of newParentsOf) {
-			byId.get(id)!.parents = parents;
 		}
 	} else {
 		if (op.mode === 'branch') {

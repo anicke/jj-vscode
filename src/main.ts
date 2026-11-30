@@ -5,7 +5,8 @@
 import { ExtensionContext, l10n, window, workspace } from 'vscode';
 import { ChangesView } from './changesView';
 import { Askpass } from './askpass';
-import { CommandCenter, userDataDirFrom } from './commands';
+import { userDataDirFrom } from './codeCli';
+import { CommandCenter } from './commands';
 import { DescriptionEditor } from './descriptionEditor';
 import { GraphView } from './graphView';
 import { JjDecorationProvider } from './decorationProvider';

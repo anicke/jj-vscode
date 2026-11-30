@@ -172,7 +172,7 @@ test('askpass: git credential prompts during fetch are answered from a VS Code i
 		return /password/i.test(options?.placeHolder ?? '') ? 'hunter2' : 'jjuser';
 	};
 	try {
-		await repository.jj.gitFetchRemote('authtest').catch(() => undefined); // the fake server never succeeds
+		await repository.jj.gitFetch({ remote: 'authtest' }).catch(() => undefined); // the fake server never succeeds
 	} finally {
 		(vscode.window as { showInputBox: unknown }).showInputBox = original;
 		server.close();
@@ -360,6 +360,9 @@ test('fetch: status bar sync item; silent auto-fetch never prompts and pauses; m
 	// `origin` (from the Gerrit test) has a main bookmark, so there is a trunk to compare with.
 	await commands.executeCommand('jj.git.fetch', repository.sourceControl);
 	await waitFor('sync item', () => syncItem());
+	// Clicking the change id opens the description editor (it used to run jj describe with the
+	// input box's contents).
+	assert.equal(repository.sourceControl.statusBarCommands?.[0].command, 'jj.describeInEditor');
 	assert.match(syncItem()!.title, /^\$\(sync\) \d+↓ \d+↑$/);
 
 	// A remote that demands credentials, fetched in the background.

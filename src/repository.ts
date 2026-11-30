@@ -9,20 +9,20 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import {
-	Command, Disposable, Event, EventEmitter, LogOutputChannel, RelativePattern, scm, SourceControl,
+	Command, Disposable, Event, EventEmitter, FileSystemWatcher, LogOutputChannel, RelativePattern, scm, SourceControl,
 	SourceControlResourceDecorations, SourceControlResourceGroup, SourceControlResourceState,
 	ThemeColor, Uri, workspace, l10n,
 } from 'vscode';
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
+import { statusLetter } from './status';
 import { baseRev, toJjUri } from './uri';
-import { anyEvent, dispose, filterEvent, isDescendant } from './util';
+import { anyEvent, dispose, filterEvent, firstLine, isDescendant, shortId } from './util';
 import { computeUndoState, isBackgroundOperation, operationLabel, UndoState } from './undoStack';
 
 export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';
 
-const STATUS_LETTER: Record<JjFileStatus, string> = { modified: 'M', added: 'A', removed: 'D', renamed: 'R', copied: 'C' };
 const STATUS_COLOR: Record<JjFileStatus, string> = {
 	modified: 'jjDecoration.modifiedResourceForeground',
 	added: 'jjDecoration.addedResourceForeground',
@@ -30,6 +30,11 @@ const STATUS_COLOR: Record<JjFileStatus, string> = {
 	renamed: 'jjDecoration.renamedResourceForeground',
 	copied: 'jjDecoration.renamedResourceForeground',
 };
+
+/** One event for a file watcher's create, change and delete. */
+function onAnyChange(watcher: FileSystemWatcher): Event<Uri> {
+	return anyEvent(watcher.onDidChange, watcher.onDidCreate, watcher.onDidDelete);
+}
 
 export class Resource implements SourceControlResourceState {
 
@@ -52,7 +57,7 @@ export class Resource implements SourceControlResourceState {
 	}
 
 	get letter(): string {
-		return this.change.conflict ? '!' : STATUS_LETTER[this.change.status];
+		return statusLetter(this.change);
 	}
 
 	get color(): ThemeColor {
@@ -74,10 +79,6 @@ export class Resource implements SourceControlResourceState {
 			strikeThrough: this.change.status === 'removed',
 			tooltip: this.tooltip,
 		};
-	}
-
-	get contextValue(): string {
-		return this.change.status;
 	}
 
 	/** Left and right side of a diff for this resource. */
@@ -111,7 +112,6 @@ export class Repository implements Disposable {
 	readonly onDidRefresh: Event<void> = this._onDidRefresh.event;
 
 	private _sync: SyncStatus = { behind: 0, ahead: 0 };
-	get sync(): SyncStatus { return this._sync; }
 	private fetching = false;
 	readonly autoFetcher: AutoFetcher;
 
@@ -168,30 +168,23 @@ export class Repository implements Disposable {
 
 		// Any file change in the workspace (minus jj/git internals) may need a snapshot.
 		const fileWatcher = workspace.createFileSystemWatcher(new RelativePattern(rootUri, '**'));
-		const onFileChange = filterEvent(
-			anyEvent(fileWatcher.onDidChange, fileWatcher.onDidCreate, fileWatcher.onDidDelete),
-			uri => !/^\.(jj|git)([\\/]|$)/.test(path.relative(this.root, uri.fsPath)),
-		);
+		const onFileChange = filterEvent(onAnyChange(fileWatcher), uri => !/^\.(jj|git)([\\/]|$)/.test(path.relative(this.root, uri.fsPath)));
 		this.disposables.push(fileWatcher, onFileChange(() => this.eventuallyRefresh()));
 
 		// New operations from anywhere (e.g. `jj` in a terminal) move the op heads.
 		const opHeads = this.opHeadsDir();
 		if (opHeads) {
 			const opWatcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(opHeads), '*'));
-			this.disposables.push(opWatcher, anyEvent(opWatcher.onDidChange, opWatcher.onDidCreate, opWatcher.onDidDelete)(() => this.eventuallyRefresh()));
+			this.disposables.push(opWatcher, onAnyChange(opWatcher)(() => this.eventuallyRefresh()));
 		}
 
 		this.autoFetcher = new AutoFetcher(this, this.logger);
 		this.disposables.push(this.autoFetcher);
 
+		// Any jj.* setting may change what's shown; refreshing also redraws the status bar.
 		this.disposables.push(workspace.onDidChangeConfiguration(e => {
-			if (e.affectsConfiguration('jj.autofetch')) {
-				this.updateSyncStatusBar();
-			}
-			if (e.affectsConfiguration('jj.inputBox.acceptAction')) {
-				this.updateAcceptInput();
-			}
 			if (e.affectsConfiguration('jj')) {
+				this.updateAcceptInput();
 				this.refresh();
 			}
 		}));
@@ -261,9 +254,11 @@ export class Repository implements Disposable {
 			const parentChanges = showParent ? await this.jj.getChanges(parents[0].commitId) : [];
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
-			this._gerrit = await this.jj.getGerritConfig().catch(() => ({}));
-			this._sync = await this.jj.syncStatus().catch(() => ({ behind: 0, ahead: 0 }));
+			const gerrit = await this.jj.getGerritConfig().catch(() => ({}));
+			const sync = await this.jj.syncStatus().catch(() => ({ behind: 0, ahead: 0 }));
 
+			this._gerrit = gerrit;
+			this._sync = sync;
 			this._workingCopy = workingCopy;
 			this._parents = parents;
 			this._operations = operations;
@@ -285,7 +280,7 @@ export class Repository implements Disposable {
 			this._resources = new Map(wcResources.map(r => [r.resourceUri.fsPath, r]));
 
 			this.updateInputBox(workingCopy);
-			this.updateStatusBar(workingCopy, operations);
+			this.updateStatusBar();
 
 			if (operations[0]?.id !== this.lastOperationId) {
 				this.lastOperationId = operations[0]?.id;
@@ -316,7 +311,7 @@ export class Repository implements Disposable {
 	 */
 	async fetch(options: FetchOptions = {}): Promise<string> {
 		this.fetching = true;
-		this.updateSyncStatusBar();
+		this.updateStatusBar();
 		try {
 			const summary = await this.jj.gitFetch(options);
 			if (!options.silent) {
@@ -326,14 +321,7 @@ export class Repository implements Disposable {
 			return summary;
 		} finally {
 			this.fetching = false;
-			this.updateSyncStatusBar();
-		}
-	}
-
-	/** Re-render the status bar items (e.g. when fetch or auto-fetch state changes). */
-	updateSyncStatusBar(): void {
-		if (this._workingCopy) {
-			this.updateStatusBar(this._workingCopy, this._operations);
+			this.updateStatusBar();
 		}
 	}
 
@@ -357,12 +345,17 @@ export class Repository implements Disposable {
 		return { command: 'jj.git.fetch', title: `${icon}${counts}`, tooltip: lines.join('\n'), arguments: [this.sourceControl] };
 	}
 
-	private updateStatusBar(workingCopy: JjCommit, operations: JjOperation[]): void {
-		const lastUserOp = operations.find(op => !isBackgroundOperation(op));
+	/** Redraw the status bar items (also when fetch or auto-fetch state changes). */
+	updateStatusBar(): void {
+		const workingCopy = this._workingCopy;
+		if (!workingCopy) {
+			return;
+		}
+		const lastUserOp = this._operations.find(op => !isBackgroundOperation(op));
 		const undo = this._undoState.undoTarget;
 		this.sourceControl.statusBarCommands = [
 			{
-				command: 'jj.describe',
+				command: 'jj.describeInEditor',
 				title: `$(git-commit) ${shortId(workingCopy.changeId)}`,
 				tooltip: `@ ${workingCopy.changeId}\n${workingCopy.description || l10n.t('(no description set)')}`,
 				arguments: [this.sourceControl],
@@ -379,14 +372,6 @@ export class Repository implements Disposable {
 	dispose(): void {
 		this.disposables = dispose(this.disposables);
 	}
-}
-
-export function shortId(id: string): string {
-	return id.slice(0, 8);
-}
-
-function firstLine(text: string): string {
-	return text.split('\n')[0];
 }
 
 function truncate(text: string, max: number): string {

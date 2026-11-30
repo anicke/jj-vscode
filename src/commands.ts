@@ -5,7 +5,6 @@
  *  extensions/git/src/commands.ts (CommandCenter); the commands themselves are jj-specific.
  *--------------------------------------------------------------------------------------------*/
 
-import * as fs from 'fs';
 import * as path from 'path';
 import { commands, Disposable, env, Memento, QuickPickItem, QuickPickItemKind, Range, Selection, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
 import { GERRIT_COMMIT_TRAILERS, GerritUploadOptions, JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
@@ -15,12 +14,13 @@ import { GraphView } from './graphView';
 import type { RebaseOp } from './graph/layout';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
-import { Repository, Resource, shortId } from './repository';
+import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
 import { baseRev, toJjUri } from './uri';
-import { relativePath } from './util';
+import { mergeCli } from './codeCli';
+import { firstLine, relativePath, shortId } from './util';
 
 interface CommandOptions {
 	/** Resolve the repository from the arguments (SourceControl, Resource, or a quick pick). */
@@ -130,7 +130,7 @@ export class CommandCenter implements Disposable {
 	async editPick(repository: Repository): Promise<void> {
 		type Pick = QuickPickItem & { commit: JjCommit };
 		const picks: Pick[] = repository.log.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => ({
-			label: firstLine(c.description) || l10n.t('(no description set)'),
+			label: changeTitle(c),
 			description: [shortId(c.changeId), ...c.bookmarkLabels].join('  '),
 			commit: c,
 		}));
@@ -140,7 +140,6 @@ export class CommandCenter implements Disposable {
 		}
 		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('jj edit: make this change the working copy'), matchOnDescription: true });
 		if (pick) {
-			await workspace.saveAll(false);
 			await this.mutate(repository, l10n.t('Editing…'), () => repository.jj.edit(ref(pick.commit)));
 		}
 	}
@@ -175,7 +174,7 @@ export class CommandCenter implements Disposable {
 			return;
 		}
 		const changes = await repository.jj.getChanges(parent.commitId);
-		await this.openChanges(repository, l10n.t('@- {0}: {1}', shortId(parent.changeId), firstLine(parent.description) || l10n.t('(no description set)')), changes, '@--', '@-');
+		await this.openChanges(repository, l10n.t('@- {0}: {1}', shortId(parent.changeId), changeTitle(parent)), changes, '@--', '@-');
 	}
 
 	/** Graph / list: all files of any change (`jj diff -r X`). */
@@ -186,7 +185,7 @@ export class CommandCenter implements Disposable {
 			return this.diffWorkingCopy(repository);
 		}
 		const changes = await repository.jj.getChanges(commit.commitId);
-		await this.openChanges(repository, `${shortId(commit.changeId)}: ${firstLine(commit.description) || l10n.t('(no description set)')}`,
+		await this.openChanges(repository, `${shortId(commit.changeId)}: ${changeTitle(commit)}`,
 			changes, baseRev(commit), commit.commitId);
 	}
 
@@ -215,14 +214,8 @@ export class CommandCenter implements Disposable {
 		if (!(resource instanceof Resource)) {
 			return;
 		}
-		const { left, right } = resource.diffUris;
-		const name = path.basename(resource.change.path);
 		const where = resource.group === 'parent' ? `@- ${shortId(resource.repository.parents[0]?.changeId ?? '')}` : '@';
-		if (left && right) {
-			await commands.executeCommand('vscode.diff', left, right, `${name} (${where})`);
-		} else {
-			await commands.executeCommand('vscode.open', left ?? right);
-		}
+		await openDiff(resource.diffUris, `${path.basename(resource.change.path)} (${where})`);
 	}
 
 	@command('jj.openFile')
@@ -254,30 +247,24 @@ export class CommandCenter implements Disposable {
 		if (!await this.confirm(l10n.t('Discard changes to {0} in {1}?', what, where), l10n.t('Discard'), l10n.t('This can be undone with jj: Undo.'))) {
 			return;
 		}
-		await workspace.saveAll(false);
 		const commitId = revision === '@' ? repository.workingCopy!.commitId : repository.parents[0].commitId;
 		await this.mutate(repository, l10n.t('Discarding…'), () => repository.jj.restore(commitId, paths(repository, resources)), l10n.t('Discarded changes to {0}.', what));
 	}
 
 	@command('jj.squash')
 	async squash(resource: Resource, selection?: Resource[]): Promise<void> {
-		const resources = selection ?? [resource];
-		const repository = resources[0].repository;
-		await workspace.saveAll(false);
+		const { repository, resources } = selected(resource, selection);
 		await this.mutate(repository, l10n.t('Moving to parent…'), () => repository.jj.squash('@', '@-', paths(repository, resources)), l10n.t('Moved {0} file(s) into the parent change.', resources.length));
 	}
 
 	@command('jj.squashAll', { repository: true })
 	async squashAll(repository: Repository): Promise<void> {
-		await workspace.saveAll(false);
 		await this.mutate(repository, l10n.t('Moving to parent…'), () => repository.jj.squash('@', '@-', undefined), l10n.t('Moved all changes into the parent change.'));
 	}
 
 	@command('jj.unsquash')
 	async unsquash(resource: Resource, selection?: Resource[]): Promise<void> {
-		const resources = selection ?? [resource];
-		const repository = resources[0].repository;
-		await workspace.saveAll(false);
+		const { repository, resources } = selected(resource, selection);
 		await this.mutate(repository, l10n.t('Moving to working copy…'), () => repository.jj.squash('@-', '@', paths(repository, resources)), l10n.t('Moved {0} file(s) into the working copy.', resources.length));
 	}
 
@@ -335,7 +322,6 @@ export class CommandCenter implements Disposable {
 			l10n.t('Applies the inverse of this one operation. Later operations are kept.'))) {
 			return;
 		}
-		await workspace.saveAll(false);
 		await this.mutate(repository, l10n.t('Undoing…'), () => repository.jj.revertOperation(operation.id));
 	}
 
@@ -346,7 +332,6 @@ export class CommandCenter implements Disposable {
 			l10n.t('Everything done after this operation is undone, including working-copy edits snapshotted since. The restore itself can be undone.'))) {
 			return;
 		}
-		await workspace.saveAll(false);
 		await this.mutate(repository, l10n.t('Restoring…'), () => repository.jj.restoreOperation(operation.id));
 	}
 
@@ -358,7 +343,8 @@ export class CommandCenter implements Disposable {
 	}
 
 	@command('jj.op.refresh')
-	async refreshOperations(): Promise<void> {
+	@command('jj.changes.refresh')
+	async refreshAll(): Promise<void> {
 		await Promise.all(this.model.repositories.map(r => r.refresh()));
 	}
 
@@ -369,20 +355,9 @@ export class CommandCenter implements Disposable {
 
 	// --- Changes view -------------------------------------------------------------------------
 
-	@command('jj.changes.refresh')
-	async refreshChanges(): Promise<void> {
-		await Promise.all(this.model.repositories.map(r => r.refresh()));
-	}
-
 	@command('jj.change.openFile')
 	async openChangeFile(node: ChangeFileNode): Promise<void> {
-		const { left, right } = node.diffUris;
-		const title = `${path.basename(node.change.path)} (${shortId(node.commit.changeId)})`;
-		if (left && right) {
-			await commands.executeCommand('vscode.diff', left, right, title);
-		} else {
-			await commands.executeCommand('vscode.open', left ?? right);
-		}
+		await openDiff(node.diffUris, `${path.basename(node.change.path)} (${shortId(node.commit.changeId)})`);
 	}
 
 	@command('jj.change.copyId')
@@ -393,7 +368,6 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.edit')
 	async editChange(node: ChangeNode): Promise<void> {
-		await workspace.saveAll(false);
 		await this.mutate(node.repository, l10n.t('Editing…'), () => node.repository.jj.edit(ref(node.commit)));
 	}
 
@@ -401,7 +375,6 @@ export class CommandCenter implements Disposable {
 	async newChange(node: ChangeNode): Promise<void> {
 		// With several changes selected this creates a merge of all of them.
 		const parents = this.selectionFor(node).map(n => ref(n.commit));
-		await workspace.saveAll(false);
 		await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new(parents));
 	}
 
@@ -421,7 +394,6 @@ export class CommandCenter implements Disposable {
 		if (!await this.confirm(l10n.t('Abandon {0}?', what), l10n.t('Abandon'), l10n.t('Descendants are rebased onto the parent. This can be undone.'))) {
 			return;
 		}
-		await workspace.saveAll(false);
 		await this.mutate(node.repository, l10n.t('Abandoning…'), () => node.repository.jj.abandon(nodes.map(n => ref(n.commit))), l10n.t('Abandoned {0}.', what));
 	}
 
@@ -437,7 +409,6 @@ export class CommandCenter implements Disposable {
 		const child = commit.description.trim();
 		const dest = parent.description.trim();
 		const message = !child ? undefined : !dest ? child : `${dest}\n\n${child}`;
-		await workspace.saveAll(false);
 		await this.mutate(repository, l10n.t('Squashing…'), () => repository.jj.squashChange(ref(commit), ref(parent), message),
 			l10n.t('Squashed {0} into {1}.', shortId(commit.changeId), shortId(parent.changeId)));
 	}
@@ -482,15 +453,9 @@ export class CommandCenter implements Disposable {
 		const commit = (id: string) => repository.log.find(c => c.commitId === id);
 		const sources = op.sources.map(commit).filter((c): c is JjCommit => !!c);
 		const target = commit(op.target);
-		if (sources.length === 0 || !target) {
-			return;
+		if (sources.length > 0 && target) {
+			await this.rebase(repository, sources, op.mode, op.placement, target);
 		}
-		const immutable = sources.find(s => s.immutable);
-		if (immutable) {
-			window.showWarningMessage(l10n.t('{0} is immutable and cannot be rebased.', shortId(immutable.changeId)));
-			return;
-		}
-		await this.rebase(repository, sources, op.mode, op.placement, target);
 	}
 
 	/** Drag-and-drop target: show the rebase choices for dropping `sources` on `target`. */
@@ -510,7 +475,7 @@ export class CommandCenter implements Disposable {
 			{ label: l10n.t('$(symbol-misc) Enter a revset…'), revset: true },
 			{ label: '', kind: QuickPickItemKind.Separator },
 			...repository.log.filter(c => !sourceIds.has(c.commitId) && !c.root).map(c => ({
-				label: `${c.currentWorkingCopy ? '@ ' : ''}${firstLine(c.description) || l10n.t('(no description set)')}`,
+				label: `${c.currentWorkingCopy ? '@ ' : ''}${changeTitle(c)}`,
 				description: [shortId(c.changeId), ...c.bookmarks].join('  '),
 				commit: c,
 			})),
@@ -536,15 +501,9 @@ export class CommandCenter implements Disposable {
 	}
 
 	private async pickAndRebase(repository: Repository, sources: JjCommit[], target: JjCommit): Promise<void> {
-		if (sources.some(s => s.commitId === target.commitId)) {
+		if (sources.some(s => s.commitId === target.commitId) || !this.rebasable(sources)) {
 			return;
 		}
-		const immutable = sources.filter(s => s.immutable);
-		if (immutable.length > 0) {
-			window.showWarningMessage(l10n.t('{0} is immutable and cannot be rebased.', shortId(immutable[0].changeId)));
-			return;
-		}
-
 		const s = sources.map(c => shortId(c.changeId)).join(', ');
 		const t = shortId(target.changeId);
 		const cmd = (mode: RebaseMode, placement: RebasePlacement) =>
@@ -570,9 +529,20 @@ export class CommandCenter implements Disposable {
 		await this.rebase(repository, sources, pick.mode, pick.placement, target);
 	}
 
+	/** Immutable changes can't be rebased; say which one instead of letting jj fail. */
+	private rebasable(sources: JjCommit[]): boolean {
+		const immutable = sources.find(s => s.immutable);
+		if (immutable) {
+			window.showWarningMessage(l10n.t('{0} is immutable and cannot be rebased.', shortId(immutable.changeId)));
+		}
+		return !immutable;
+	}
+
 	private async rebase(repository: Repository, sources: JjCommit[], mode: RebaseMode, placement: RebasePlacement, target: JjCommit): Promise<void> {
+		if (!this.rebasable(sources)) {
+			return;
+		}
 		const conflictsBefore = new Set(repository.log.filter(c => c.conflict).map(c => c.changeId));
-		await workspace.saveAll(false);
 		await this.mutate(repository, l10n.t('Rebasing…'),
 			() => repository.jj.rebase(mode, sources.map(ref), placement, [ref(target)]),
 			() => {
@@ -708,14 +678,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.gerrit.setup', { repository: true })
 	async gerritSetup(repository: Repository): Promise<void> {
 		const current = repository.gerrit;
-		const remotes = await repository.jj.gitRemotes();
-		if (remotes.length === 0) {
-			window.showWarningMessage(l10n.t('This repository has no git remotes. Add one with jj git remote add.'));
-			return;
-		}
-		const remote = remotes.length === 1 ? remotes[0].name : (await window.showQuickPick(
-			remotes.map(r => ({ label: r.name, description: r.url, picked: r.name === current.defaultRemote })),
-			{ placeHolder: l10n.t('Gerrit remote (gerrit.default-remote)') }))?.label;
+		const remote = await this.pickRemote(repository, l10n.t('Gerrit remote (gerrit.default-remote)'));
 		if (!remote) {
 			return;
 		}
@@ -736,8 +699,7 @@ export class CommandCenter implements Disposable {
 		if (reviewUrl === undefined) {
 			return;
 		}
-		await repository.jj.setRepoConfig('gerrit.default-remote', remote);
-		await repository.jj.setRepoConfig('gerrit.default-remote-branch', branch.trim());
+		await this.saveGerritDefaults(repository, remote, branch.trim());
 		if (reviewUrl.trim()) {
 			await repository.jj.setRepoConfig('gerrit.review-url', reviewUrl.trim());
 		}
@@ -766,9 +728,7 @@ export class CommandCenter implements Disposable {
 
 		// Where to: jj's defaults from config, else ask (and offer to remember).
 		if (!config.defaultRemote) {
-			const remotes = await repository.jj.gitRemotes();
-			options.remote = remotes.length === 1 ? remotes[0].name
-				: (await window.showQuickPick(remotes.map(r => ({ label: r.name, description: r.url })), { placeHolder: l10n.t('Gerrit remote') }))?.label;
+			options.remote = await this.pickRemote(repository, l10n.t('Gerrit remote'));
 			if (!options.remote) {
 				return;
 			}
@@ -838,14 +798,30 @@ export class CommandCenter implements Disposable {
 		if (!config.defaultRemoteBranch && options.remoteBranch) {
 			const save = l10n.t('Save as Default');
 			if (await window.showInformationMessage(l10n.t('Always upload this repository\'s changes to {0} → {1}?', remote, options.remoteBranch), save) === save) {
-				await repository.jj.setRepoConfig('gerrit.default-remote', remote);
-				await repository.jj.setRepoConfig('gerrit.default-remote-branch', options.remoteBranch);
+				await this.saveGerritDefaults(repository, remote, options.remoteBranch);
 				await repository.refresh();
 			}
 		}
 		if (!config.commitTrailers) {
 			await this.offerChangeIdTrailers(repository, false);
 		}
+	}
+
+	/** The only remote, or one picked from the list. Undefined if there are none or the pick is cancelled. */
+	private async pickRemote(repository: Repository, placeHolder: string): Promise<string | undefined> {
+		const remotes = await repository.jj.gitRemotes();
+		if (remotes.length === 0) {
+			window.showWarningMessage(l10n.t('This repository has no git remotes. Add one with jj git remote add.'));
+			return undefined;
+		}
+		const preferred = repository.gerrit.defaultRemote;
+		return remotes.length === 1 ? remotes[0].name : (await window.showQuickPick(
+			remotes.map(r => ({ label: r.name, description: r.url, picked: r.name === preferred })), { placeHolder }))?.label;
+	}
+
+	private async saveGerritDefaults(repository: Repository, remote: string, branch: string): Promise<void> {
+		await repository.jj.setRepoConfig('gerrit.default-remote', remote);
+		await repository.jj.setRepoConfig('gerrit.default-remote-branch', branch);
 	}
 
 	/** Topic, reviewers, hashtags and flags; remembered per repository. Returns false if cancelled. */
@@ -919,7 +895,6 @@ export class CommandCenter implements Disposable {
 				: l10n.t('{0} changes have been submitted in Gerrit and are on trunk now: {1}', landed.length, names),
 			clean);
 		if (choice === clean) {
-			await workspace.saveAll(false);
 			await this.mutate(repository, l10n.t('Cleaning up submitted changes…'),
 				() => repository.jj.rebaseOntoTrunkSkippingEmptied(landed.map(ref)),
 				l10n.t('Rebased onto trunk; submitted changes were dropped.'));
@@ -969,7 +944,6 @@ export class CommandCenter implements Disposable {
 	@command('jj.change.resolve')
 	async resolveChange(node: ChangeNode): Promise<void> {
 		if (!node.commit.currentWorkingCopy) {
-			await workspace.saveAll(false);
 			await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new([ref(node.commit)]));
 		}
 		await commands.executeCommand('workbench.view.scm');
@@ -996,14 +970,10 @@ export class CommandCenter implements Disposable {
 	/** Quick diff peek "Move to Parent" button: VS Code passes its own line changes for the file. */
 	@command('jj.moveChangeToParent')
 	async moveChangeToParent(uri: Uri, changes: LineChange[], index: number): Promise<void> {
-		const editor = window.visibleTextEditors.find(e => e.document.uri.toString() === uri?.toString());
-		if (!editor || !changes?.[index]) {
-			return;
+		const editor = this.textEditorFor(uri);
+		if (editor && changes?.[index]) {
+			await this.moveLinesToParent(editor, ours => sameHunk(ours, changes[index]));
 		}
-		const target = changes[index];
-		await this.moveLinesToParent(editor, ours =>
-			// Re-match against our own diff (same base) so applying stays consistent.
-			ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber));
 	}
 
 	@command('jj.discardSelectedRanges')
@@ -1020,12 +990,10 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.discardChange')
 	async discardChange(uri: Uri, changes: LineChange[], index: number): Promise<void> {
-		const editor = window.visibleTextEditors.find(e => e.document.uri.toString() === uri?.toString());
-		if (!editor || !changes?.[index]) {
-			return;
+		const editor = this.textEditorFor(uri);
+		if (editor && changes?.[index]) {
+			await this.discardLines(editor, ours => sameHunk(ours, changes[index]));
 		}
-		const target = changes[index];
-		await this.discardLines(editor, ours => ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber));
 	}
 
 	private textEditorFor(uri: Uri | undefined): TextEditor | undefined {
@@ -1108,10 +1076,12 @@ export class CommandCenter implements Disposable {
 	}
 
 	/**
-	 * Run a mutating jj command, then refresh. If `doneMessage` is given, show it with an Undo
+	 * Save all editors, run a mutating jj command, then refresh. If `doneMessage` is given, show it with an Undo
 	 * button that reverts exactly this operation (`jj op revert`), so later edits survive.
 	 */
 	private async mutate(repository: Repository, title: string, fn: () => Promise<void>, doneMessage?: string | (() => string)): Promise<void> {
+		// jj works on the files on disk: unsaved editors would be left out of the snapshot.
+		await workspace.saveAll(false);
 		await this.withProgress(title, fn);
 		await repository.refresh();
 
@@ -1165,8 +1135,7 @@ export class CommandCenter implements Disposable {
 		if (activeRepository) {
 			return activeRepository;
 		}
-		const picks = repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }))
-			.sort((a, b) => (a.repository === activeRepository ? -1 : b.repository === activeRepository ? 1 : 0));
+		const picks = repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }));
 		return (await window.showQuickPick(picks, { placeHolder: l10n.t('Choose a repository') }))?.repository;
 	}
 
@@ -1192,58 +1161,36 @@ export class CommandCenter implements Disposable {
 	}
 }
 
+/** A resource command's targets: the selection if given, else the clicked resource. */
+function selected(resource: Resource, selection?: Resource[]): { repository: Repository; resources: Resource[] } {
+	const resources = selection ?? [resource];
+	return { repository: resources[0].repository, resources };
+}
+
+/** A diff when both sides exist, else just open the side that does (added / deleted files). */
+async function openDiff({ left, right }: { left: Uri | undefined; right: Uri | undefined }, title: string): Promise<void> {
+	if (left && right) {
+		await commands.executeCommand('vscode.diff', left, right, title);
+	} else {
+		await commands.executeCommand('vscode.open', left ?? right);
+	}
+}
+
+/** Our own line change for the hunk VS Code's gutter peek passed (same base, so same ranges). */
+function sameHunk(ours: LineChange[], target: LineChange): LineChange[] {
+	return ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber);
+}
+
 function paths(repository: Repository, resources: Resource[]): string[] {
 	return resources.map(r => relativePath(repository.root, r.resourceUri.fsPath));
 }
 
-function firstLine(text: string): string {
-	return text.split('\n')[0];
+
+/** A change's first description line, or a placeholder. */
+function changeTitle(commit: JjCommit): string {
+	return firstLine(commit.description) || l10n.t('(no description set)');
 }
 
 function describeCommit(commit: JjCommit): string {
-	return `${shortId(commit.changeId)} "${firstLine(commit.description) || l10n.t('(no description set)')}"`;
-}
-
-/**
- * How to open the merge editor in *this* VS Code from a child process. In a remote extension
- * host, VSCODE_IPC_HOOK_CLI routes the CLI to this window. Locally it is not set, and the CLI
- * finds the running instance by user data dir, so pass ours explicitly (it differs from the
- * default for portable installs, `--user-data-dir`, and tests).
- */
-export function mergeCli(userDataDir: string | undefined, extraArgs: string[] = []): { program: string; args: string[] } {
-	const target = !process.env.VSCODE_IPC_HOOK_CLI && userDataDir ? ['--user-data-dir', userDataDir] : [];
-	return { program: findCodeCli(), args: [...extraArgs, '--wait', '--reuse-window', ...target, '--merge'] };
-}
-
-/** `<userDataDir>/User/[profiles/<id>/]globalStorage/<ext>` → `<userDataDir>`. */
-export function userDataDirFrom(globalStorage: Uri): string | undefined {
-	// Recent VS Code versions use `vscode-userdata:` with the file-system path as the URI path.
-	if (globalStorage.scheme !== 'file' && globalStorage.scheme !== 'vscode-userdata') {
-		return undefined;
-	}
-	for (let dir = globalStorage.with({ scheme: 'file' }).fsPath; dir !== path.dirname(dir); dir = path.dirname(dir)) {
-		if (path.basename(dir) === 'User') {
-			return path.dirname(dir);
-		}
-	}
-	return undefined;
-}
-
-/**
- * The `code` CLI of the running VS Code: `<appRoot>/bin/<name>` on macOS,
- * `<appRoot>/../../bin/<name>` on Linux/Windows. Falls back to `code` on PATH.
- */
-function findCodeCli(): string {
-	const names = process.platform === 'win32'
-		? ['code.cmd', 'code-insiders.cmd', 'codium.cmd']
-		: ['code', 'code-insiders', 'codium', 'code-oss'];
-	for (const dir of [path.join(env.appRoot, 'bin'), path.join(env.appRoot, '..', '..', 'bin')]) {
-		for (const name of names) {
-			const candidate = path.join(dir, name);
-			if (fs.existsSync(candidate)) {
-				return candidate;
-			}
-		}
-	}
-	return 'code';
+	return `${shortId(commit.changeId)} "${changeTitle(commit)}"`;
 }
