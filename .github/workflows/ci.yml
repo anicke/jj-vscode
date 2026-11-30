@@ -17,10 +17,13 @@ jobs:
   test:
     name: ${{ matrix.os }} · jj ${{ matrix.jj }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
         # Oldest supported jj, and whatever is newest (catches template/flag changes early).
         jj: ['0.44.0', latest]
     steps:
@@ -41,6 +44,7 @@ jobs:
             Linux-ARM64) target=aarch64-unknown-linux-musl ;;
             macOS-ARM64) target=aarch64-apple-darwin ;;
             macOS-X64)   target=x86_64-apple-darwin ;;
+            Windows-X64) target=x86_64-pc-windows-msvc ;;
             *) echo "unsupported runner ${{ runner.os }}-${{ runner.arch }}"; exit 1 ;;
           esac
           if [ "${{ matrix.jj }}" = latest ]; then
@@ -49,7 +53,12 @@ jobs:
             tag=v${{ matrix.jj }}
           fi
           mkdir -p "$RUNNER_TEMP/jj"
-          gh release download "$tag" --repo jj-vcs/jj --pattern "jj-${tag}-${target}.tar.gz" --output - | tar xz -C "$RUNNER_TEMP/jj"
+          if [ "${{ runner.os }}" = Windows ]; then
+            gh release download "$tag" --repo jj-vcs/jj --pattern "jj-${tag}-${target}.zip" --output "$RUNNER_TEMP/jj.zip"
+            7z x -y -o"$RUNNER_TEMP/jj" "$RUNNER_TEMP/jj.zip" > /dev/null
+          else
+            gh release download "$tag" --repo jj-vcs/jj --pattern "jj-${tag}-${target}.tar.gz" --output - | tar xz -C "$RUNNER_TEMP/jj"
+          fi
           echo "$RUNNER_TEMP/jj" >> "$GITHUB_PATH"
 
       - run: jj --version

@@ -209,7 +209,16 @@ export interface PushTarget {
 	changes?: string[];
 }
 
-// --- Process execution ----------------------------------------------------------------------
+// --- Process execution
+
+/**
+ * An "editor" that exits with an error immediately. POSIX has `false`; elsewhere use this
+ * process's own runtime (Node, or VS Code's Electron with ELECTRON_RUN_AS_NODE, see execRaw).
+ * As a TOML value for `--config=ui.editor=…`.
+ */
+const FAILING_EDITOR = process.platform === 'win32'
+	? JSON.stringify([process.execPath, '-e', 'process.exit(1)'])
+	: '"false"';
 
 export interface ExecOptions {
 	/** Pass `--ignore-working-copy`: don't snapshot, don't touch files on disk. For read-only queries. */
@@ -234,8 +243,7 @@ export class Jj {
 		'--no-pager',
 		'--color=never',
 		// Never block on an editor: if a command unexpectedly needs one, fail fast instead.
-		// TODO: Windows has no `false` binary; use a bundled no-op/fail script there.
-		'--config=ui.editor="false"',
+		`--config=ui.editor=${FAILING_EDITOR}`,
 	];
 
 	/** Extra environment for commands that talk to git remotes (askpass); set by the extension. */
@@ -276,7 +284,12 @@ function execRaw(file: string, args: string[], cwd: string, binary: boolean, ext
 		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a credential
 		// prompt would hang forever. Credential helpers (gh, libsecret, ssh-agent) still work.
 		// TODO: askpass integration like VS Code's git extension (askpass.ts) for interactive auth.
-		const env = { ...process.env, JJ_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0', ...extraEnv };
+		// JJ_EDITOR would take precedence over our --config=ui.editor, so drop the user's.
+		const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', ...extraEnv };
+		delete env.JJ_EDITOR;
+		if (process.platform === 'win32') {
+			env.ELECTRON_RUN_AS_NODE = '1'; // for FAILING_EDITOR under VS Code's Electron
+		}
 		// Cancellable commands get their own process group (POSIX) so cancelling also kills the
 		// programs jj started (e.g. a merge tool), which would otherwise be orphaned and keep
 		// jj's pipes open.
@@ -371,6 +384,44 @@ export class JjRepository {
 
 	async getChanges(revision: string): Promise<JjFileChange[]> {
 		return parseFileChanges(await this.exec(['log', '--no-graph', '-r', rev(revision), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
+	}
+
+	/**
+	 * A file as it is in the auto-merged tree of `revision`'s parents: the base `jj diff` uses,
+	 * and the only meaningful base when `revision` is a merge. jj materializes that tree for a
+	 * diff tool as `$left`, so a tiny tool (like squashFileContent's) copies the file out.
+	 * Files that `revision` does not change are not in `$left`; their base is the file itself.
+	 */
+	async parentTreeFile(revision: string, relPath: string): Promise<Buffer | undefined> {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-base-'));
+		try {
+			const out = path.join(dir, 'out');
+			const script = path.join(dir, 'tool.js');
+			fs.writeFileSync(script, [
+				'const fs = require("fs"), path = require("path");',
+				'const [left, right, rel, out] = process.argv.slice(2);',
+				'const src = path.join(left, rel);',
+				'if (fs.existsSync(src)) fs.copyFileSync(src, out);',
+				// Only changed files are materialized: absent left but present right = added.
+				'else if (fs.existsSync(path.join(right, rel))) fs.writeFileSync(out + ".added", "");',
+			].join('\n'));
+			const tool = 'jj-vscode-base';
+			await this.exec([
+				`--config=merge-tools.${tool}.program=${JSON.stringify(process.execPath)}`,
+				`--config=merge-tools.${tool}.diff-args=${JSON.stringify([script, '$left', '$right', relPath, out])}`,
+				'diff', '-r', rev(revision), '--tool', tool, '--', fileset(relPath),
+			], { ignoreWorkingCopy: true, env: { ELECTRON_RUN_AS_NODE: '1' } });
+
+			if (fs.existsSync(out)) {
+				return fs.readFileSync(out); // changed in `revision`: $left has the merged base
+			}
+			if (fs.existsSync(`${out}.added`)) {
+				return undefined; // added in `revision`: no base
+			}
+			return this.show(revision, relPath); // unchanged: the base is the file itself
+		} finally {
+			fs.rmSync(dir, { recursive: true, force: true });
+		}
 	}
 
 	/** Contents of a file at a revision, or undefined if it does not exist there. */

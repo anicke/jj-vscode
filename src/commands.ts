@@ -10,6 +10,7 @@ import * as path from 'path';
 import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, Range, Selection, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
 import { JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
+import { DescriptionEditor } from './descriptionEditor';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource, shortId } from './repository';
@@ -52,6 +53,7 @@ export class CommandCenter implements Disposable {
 		private readonly logger: LogOutputChannel,
 		/** This VS Code's user data dir, so the `code` CLI talks to this instance (see mergeCli). */
 		private readonly userDataDir: string | undefined,
+		private readonly descriptionEditor: DescriptionEditor,
 	) {
 		this.disposables = Commands.map(({ commandId, method, options }) =>
 			commands.registerCommand(commandId, async (...args: any[]) => {
@@ -303,17 +305,10 @@ export class CommandCenter implements Disposable {
 		await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new(parents));
 	}
 
+	/** Opens the full (multi-line) description in an editor tab; saving applies it. */
 	@command('jj.change.describe')
 	async describeChange(node: ChangeNode): Promise<void> {
-		const message = await window.showInputBox({
-			prompt: l10n.t('Description for {0}', shortId(node.commit.changeId)),
-			value: node.commit.description.replace(/\n$/, ''),
-			ignoreFocusOut: true,
-		});
-		if (message === undefined) {
-			return;
-		}
-		await this.mutate(node.repository, l10n.t('Describing…'), () => node.repository.jj.describe(ref(node.commit), message));
+		await this.descriptionEditor.open(node.repository, node.commit);
 	}
 
 	@command('jj.change.abandon')

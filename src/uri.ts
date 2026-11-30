@@ -12,7 +12,10 @@ export const JJ_SCHEME = 'jj';
 export interface JjUriParams {
 	/** Absolute file system path of the file. */
 	path: string;
-	/** A commit id, or the symbolic `@-` (resolved to the single parent of @ at read time). */
+	/**
+	 * A commit id; `parents:<commitId>` for the auto-merged tree of that commit's parents (the
+	 * diff base of a merge); or the symbolic `@-` (the base of @, resolved at read time).
+	 */
 	rev: string;
 }
 
@@ -30,6 +33,13 @@ export interface JjUriOptions {
 	 * quick diff original resource gets a `.jj` extension (mirrors upstream's `.git`).
 	 */
 	replaceFileExtension?: boolean;
+}
+
+export const PARENTS_PREFIX = 'parents:';
+
+/** The diff base of a commit: its parent's commit id, or the merged parents tree of a merge. */
+export function baseRev(commit: { commitId: string; parents: string[] }): string {
+	return commit.parents.length === 1 ? commit.parents[0] : `${PARENTS_PREFIX}${commit.commitId}`;
 }
 
 export function toJjUri(uri: Uri, rev: string, options: JjUriOptions = {}): Uri {

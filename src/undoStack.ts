@@ -168,6 +168,6 @@ export function operationLabel(op: JjOperation): string {
 	// Hide the global flags this extension adds to every invocation.
 	return op.args
 		.replace(/^args:\s*/, '')
-		.replace(/ '?(--no-pager|--color=never|--ignore-working-copy|--config=ui\.editor=\\?"false\\?")'?(?= |$)/g, '')
+		.replace(/ '?(--no-pager|--color=never|--ignore-working-copy|--config=ui\.editor=(\\?"false\\?"|\[[^\]]*\]))'?(?= |$)/g, '')
 		.trim();
 }

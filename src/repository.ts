@@ -15,7 +15,7 @@ import {
 } from 'vscode';
 import { debounce, throttle } from './decorators';
 import { JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository } from './jj';
-import { toJjUri } from './uri';
+import { baseRev, toJjUri } from './uri';
 import { anyEvent, dispose, filterEvent, isDescendant } from './util';
 import { computeUndoState, operationLabel, UndoState } from './undoStack';
 
@@ -38,8 +38,8 @@ export class Resource implements SourceControlResourceState {
 		readonly change: JjFileChange,
 		/** Commit whose version of the file is the "after" side. `undefined` = the file on disk. */
 		readonly commitId: string | undefined,
-		/** Commit whose version of the file is the "before" side, if there is exactly one parent. */
-		readonly baseCommitId: string | undefined,
+		/** The "before" side: a commit id, or `parents:<id>` for a merge (see uri.ts). */
+		readonly baseRev: string | undefined,
 	) { }
 
 	get resourceUri(): Uri {
@@ -81,7 +81,7 @@ export class Resource implements SourceControlResourceState {
 
 	/** Left and right side of a diff for this resource. */
 	get diffUris(): { left: Uri | undefined; right: Uri | undefined } {
-		const left = this.change.status === 'added' || !this.baseCommitId ? undefined : toJjUri(this.originalUri, this.baseCommitId);
+		const left = this.change.status === 'added' || !this.baseRev ? undefined : toJjUri(this.originalUri, this.baseRev);
 		const right = this.change.status === 'removed' ? undefined
 			: this.commitId ? toJjUri(this.resourceUri, this.commitId) : this.resourceUri;
 		return { left, right };
@@ -131,8 +131,7 @@ export class Repository implements Disposable {
 		this.sourceControl.inputBox.placeholder = l10n.t('Description of the working-copy change (Ctrl+Enter to describe)');
 		this.sourceControl.quickDiffProvider = {
 			provideOriginalResource: uri => {
-				if (uri.scheme !== 'file' || !isDescendant(this.root, uri.fsPath) || this._parents.length !== 1) {
-					// TODO: quick diff against the auto-merged parent tree for merge commits.
+				if (uri.scheme !== 'file' || !isDescendant(this.root, uri.fsPath) || !this._workingCopy) {
 					return undefined;
 				}
 				return toJjUri(uri, '@-', { replaceFileExtension: true });
@@ -188,10 +187,10 @@ export class Repository implements Disposable {
 		}
 	}
 
-	/** Resolve a commit id or `@-` to a commit id using the last refreshed state. */
+	/** Resolve the symbolic `@-` (the base of @) using the last refreshed state. */
 	resolveRevision(rev: string): string | undefined {
 		if (rev === '@-') {
-			return this._parents.length === 1 ? this._parents[0].commitId : undefined;
+			return this._workingCopy ? baseRev(this._workingCopy) : undefined;
 		}
 		return rev;
 	}
@@ -223,8 +222,8 @@ export class Repository implements Disposable {
 			this._log = log;
 			this._undoState = computeUndoState(operations);
 
-			const base = parents.length === 1 ? parents[0].commitId : undefined;
-			const grandparent = showParent && parents[0].parents.length === 1 ? parents[0].parents[0] : undefined;
+			const base = baseRev(workingCopy);
+			const grandparent = showParent ? baseRev(parents[0]) : undefined;
 			const wcResources = changes.map(c => new Resource(this, c.conflict ? 'conflicts' : 'workingCopy', c, undefined, base));
 			const parentResources = parentChanges.map(c => new Resource(this, 'parent', c, parents[0].commitId, grandparent));
 

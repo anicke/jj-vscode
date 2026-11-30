@@ -185,6 +185,45 @@ test('askpass: git credential prompts during fetch are answered from a VS Code i
 	assert.ok(auth.includes('Basic ' + Buffer.from('jjuser:hunter2').toString('base64')), `server saw: ${JSON.stringify(auth)}`);
 });
 
+test('describe a change in an editor tab: multi-line, JJ: lines dropped, applied on save', async ({ model, changesView }) => {
+	const repository = model.repositories[0];
+	const nodes = await changesView.getChildren() as ChangeNode[];
+	const node = nodes.find(n => n.commit.currentWorkingCopy)!;
+	await commands.executeCommand('jj.change.describe', node);
+
+	const editor = await waitFor('description editor', () => window.visibleTextEditors.find(e => e.document.uri.fsPath.endsWith('.jjdescription')));
+	assert.match(editor.document.getText(), /^JJ: Description of change/m);
+	await editor.edit(b => b.replace(new Range(0, 0, editor.document.lineCount, 0), 'Title line\n\nBody line one\nBody line two\nJJ: ignored\n'));
+	await editor.document.save();
+	await waitFor('multi-line description', () => repository.workingCopy?.description === 'Title line\n\nBody line one\nBody line two\n');
+	await commands.executeCommand('workbench.action.closeActiveEditor');
+});
+
+test('quick diff base for a merge working copy is the merged parents tree', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const f = path.join(repository.root, 'merged.txt');
+	await jj.new();
+	fs.writeFileSync(f, '1\n2\n3\n'); await jj.commit('mbase');
+	fs.writeFileSync(f, 'ONE\n2\n3\n'); await jj.commit('mleft');
+	const [mbase] = await jj.getCommits('description(exact:"mbase\n")');
+	const [mleft] = await jj.getCommits('description(exact:"mleft\n")');
+	await jj.new([mbase.changeId]);
+	fs.writeFileSync(path.join(repository.root, 'other.txt'), 'right side\n');
+	await jj.describe('@', 'mright');
+	const [mright] = await jj.getCommits('description(exact:"mright\n")');
+	await jj.new([mleft.changeId, mright.changeId]);
+	fs.writeFileSync(f, 'ONE\n2\nTHREE\n');
+	await repository.refresh();
+	await waitFor('merge working copy', () => repository.parents.length === 2);
+
+	const base = Buffer.from(await workspace.fs.readFile(toJjUri(Uri.file(f), '@-'))).toString();
+	assert.equal(base, 'ONE\n2\n3\n');
+	// And the SCM resource's diff has a left side (it had none for merges before).
+	const resource = await waitFor('resource', () => repository.workingCopyGroup.resourceStates.find(r => r.resourceUri.fsPath === f) as Resource | undefined);
+	assert.ok(resource.diffUris.left, 'diff has a base for a merge');
+});
+
 export async function run(): Promise<void> {
 	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('jj-vscode.jj-vscode'));
 	const api = await extension.activate();

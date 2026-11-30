@@ -5,7 +5,7 @@
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
 Status: **Phases 1 and 2 done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`). CI tests jj 0.44.0 and the latest release
-on Linux and macOS.
+on Linux, macOS and Windows (integration tests on Linux).
 
 ## What works
 
@@ -15,6 +15,7 @@ on Linux and macOS.
 - Per-file: open diff, discard (`jj restore --changes-in`), move to parent / back
   (`jj squash --from/--into`, always non-interactive: `--keep-emptied --use-destination-message`).
 - Quick diff gutters and diff editors via a read-only `jj:` file system (`jj file show`).
+  For merge changes the base is the auto-merged parents tree (what `jj diff` compares against).
 - **Move selected lines to the parent** (jj's answer to "stage selected ranges"): editor
   context menu, or the ↓ button on a hunk in the quick diff peek. Runs `jj squash -i` with a
   tiny on-the-fly diff-editor tool, so only those lines move into @-; the file on disk is not
@@ -27,6 +28,8 @@ on Linux and macOS.
     rebase modes (move with descendants / only this change / whole branch / insert
     after / insert before), each showing the exact `jj rebase` command.
   - Alt+↑ / Alt+↓ reorders a change within a linear stack.
+  - Describe… opens the full multi-line description in an editor tab (save to apply; `JJ:`
+    lines are ignored, as in jj's own template).
   - Context menu: New on top (multi-select = merge), Edit, Describe, Rebase onto… (with
     revset input), Squash into parent, Abandon, Copy change ID.
   - After a rebase, a notification reports new conflicts and offers Undo.
@@ -90,10 +93,8 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 
 ## Known gaps / next
 
-- Quick diff for merge commits (@ with several parents) is disabled.
 - Undoing an action that changed @'s tree, *after* further edits, asks to drop those edits
   instead of 3-way merging them.
-- `ui.editor="false"` guard is POSIX-only (Windows needs a different no-op editor).
 - Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
   only (no between-row drop zones). A webview graph can replace it.
 - SSH askpass is wired the same way as HTTPS but only the HTTPS path has an automated test.

@@ -10,7 +10,7 @@
 
 import { workspace, Uri, Disposable, Event, EventEmitter, window, FileSystemProvider, FileChangeEvent, FileStat, FileType, FileChangeType, FileSystemError } from 'vscode';
 import { debounce, throttle } from './decorators';
-import { fromJjUri, JJ_SCHEME } from './uri';
+import { fromJjUri, JJ_SCHEME, PARENTS_PREFIX } from './uri';
 import { Model } from './model';
 import { filterEvent, eventToPromise, isDescendant, pathEquals, EmptyDisposable, relativePath } from './util';
 
@@ -125,14 +125,17 @@ export class JjFileSystemProvider implements FileSystemProvider {
 
 		this.cache.set(uri.toString(), { uri, timestamp: new Date().getTime() });
 
-		const commitId = repository.resolveRevision(rev);
-		if (!commitId) {
-			// e.g. `@-` of a merge: there is no single parent to read from.
+		const resolved = repository.resolveRevision(rev);
+		if (!resolved) {
 			throw FileSystemError.FileNotFound();
 		}
+		const relPath = relativePath(repository.root, path);
+		const content = resolved.startsWith(PARENTS_PREFIX)
+			? await repository.jj.parentTreeFile(resolved.slice(PARENTS_PREFIX.length), relPath)
+			: await repository.jj.show(resolved, relPath);
 
 		// A file that does not exist at the revision (added later) diffs against empty content.
-		return await repository.jj.show(commitId, relativePath(repository.root, path)) ?? new Uint8Array(0);
+		return content ?? new Uint8Array(0);
 	}
 
 	writeFile(): void {

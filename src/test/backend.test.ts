@@ -27,13 +27,16 @@ async function makeRepo(): Promise<{ root: string; repo: JjRepository; jj: Jj }>
 const write = (root: string, file: string, content: string) => fs.writeFileSync(path.join(root, file), content);
 const read = (root: string, file: string) => fs.readFileSync(path.join(root, file), 'utf8');
 
+// `"` and `*` are not allowed in Windows file names; spaces and parens still exercise quoting.
+const AWKWARD = process.platform === 'win32' ? 'b (paren) [bracket] glob.txt' : 'b "quoted" *glob*.txt';
+
 test('status: working copy changes, including awkward file names', async () => {
 	const { root, repo } = await makeRepo();
 	write(root, 'a.txt', 'a\n');
-	write(root, 'b "quoted" *glob*.txt', 'b\n');
+	write(root, AWKWARD, 'b\n');
 	await repo.commit('first');
 	write(root, 'a.txt', 'a2\n');
-	fs.rmSync(path.join(root, 'b "quoted" *glob*.txt'));
+	fs.rmSync(path.join(root, AWKWARD));
 	write(root, 'c with space.txt', 'c\n');
 
 	const wc = await repo.getWorkingCopy();
@@ -41,13 +44,13 @@ test('status: working copy changes, including awkward file names', async () => {
 	assert.deepEqual(changes.map(c => [c.status, c.path]).sort(), [
 		['added', 'c with space.txt'],
 		['modified', 'a.txt'],
-		['removed', 'b "quoted" *glob*.txt'],
+		['removed', AWKWARD],
 	]);
 
 	const [parent] = await repo.getCommits(wc.parents.join('|'));
 	assert.equal(parent.description, 'first\n');
 	assert.equal((await repo.show(parent.commitId, 'a.txt'))?.toString(), 'a\n');
-	assert.equal((await repo.show(parent.commitId, 'b "quoted" *glob*.txt'))?.toString(), 'b\n');
+	assert.equal((await repo.show(parent.commitId, AWKWARD))?.toString(), 'b\n');
 	assert.equal(await repo.show(parent.commitId, 'c with space.txt'), undefined);
 });
 
@@ -433,4 +436,40 @@ test('squashFileContent moves exactly the given content into the parent', async 
 	// A new file in a new directory can be moved too.
 	await repo.squashFileContent('@', '@-', path.join('sub', 'new.txt'), 'new\n');
 	assert.equal((await repo.show((await repo.getCommits('@-'))[0].commitId, path.join('sub', 'new.txt')))?.toString(), 'new\n');
+});
+
+// --- Smaller gaps -----------------------------------------------------------------------------
+
+test('a command that needs an editor fails fast instead of hanging (all platforms)', async () => {
+	const { root, jj } = await makeRepo();
+	const start = Date.now();
+	await assert.rejects(jj.exec(root, ['describe']), /Failed to edit description/);
+	assert.ok(Date.now() - start < 15000, 'failed fast');
+});
+
+test('parentTreeFile: the auto-merged parents base of a merge commit', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', '1\n2\n3\n');
+	write(root, 'g.txt', 'g\n');
+	await repo.commit('base');
+	write(root, 'f.txt', 'ONE\n2\n3\n');             // left changes f
+	await repo.commit('left');
+	const [base] = await repo.getCommits('description(exact:"base\n")');
+	await repo.new([base.changeId]);
+	write(root, 'g.txt', 'G\n');                       // right changes g
+	await repo.describe('@', 'right');
+	const [left] = await repo.getCommits('description(exact:"left\n")');
+	const [right] = await repo.getCommits('description(exact:"right\n")');
+	await repo.new([left.changeId, right.changeId]);  // @ = merge(left, right)
+	write(root, 'f.txt', 'ONE\n2\nTHREE\n');           // edit in the merge itself
+	write(root, 'new.txt', 'new\n');
+
+	const wc = await repo.getWorkingCopy();
+	assert.equal(wc.parents.length, 2);
+	// Changed in @: base is the merged parents' version (left's change included).
+	assert.equal((await repo.parentTreeFile(wc.commitId, 'f.txt'))?.toString(), 'ONE\n2\n3\n');
+	// Unchanged in @: base is the file itself (right's change included).
+	assert.equal((await repo.parentTreeFile(wc.commitId, 'g.txt'))?.toString(), 'G\n');
+	// Added in @: no base.
+	assert.equal(await repo.parentTreeFile(wc.commitId, 'new.txt'), undefined);
 });
