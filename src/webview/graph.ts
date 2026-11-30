@@ -14,7 +14,7 @@ import css from './graph.css';
 import { COLORS, GraphLayout, GraphRow, layout, previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/layout';
 import { FromWebview, GraphCommit, GraphFile, rebaseCommand, short, ToWebview } from '../graph/protocol';
 
-declare function acquireVsCodeApi(): { postMessage(msg: FromWebview): void; getState(): unknown; setState(s: unknown): void };
+declare function acquireVsCodeApi(): { postMessage(msg: FromWebview): void };
 const vscode = acquireVsCodeApi();
 
 const ROW_H = 22;
@@ -36,10 +36,10 @@ interface State {
 	anchor?: string;
 }
 
-const saved = (vscode.getState() ?? {}) as { expanded?: string[] };
+// No persistence needed: the view is kept alive while hidden (retainContextWhenHidden).
 let state: State = {
 	repoRoot: '', commits: [], layout: { rows: [], width: 0 }, byId: new Map(),
-	expanded: new Set(saved.expanded ?? []), files: new Map(), selected: new Set(),
+	expanded: new Set(), files: new Map(), selected: new Set(),
 };
 
 const header = el('header');
@@ -51,24 +51,22 @@ document.body.append(header, rowsEl, dropLabel, previewEl);
 window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 	const msg = e.data;
 	if (msg.type === 'state') {
-		const repoChanged = msg.repoRoot !== state.repoRoot;
+		// Selection, expansion and focus follow changes (change ids): commit ids change on rewrite.
+		const sameRepo = msg.repoRoot === state.repoRoot;
+		const byChange = new Map(msg.commits.map(c => [c.changeId, c.id]));
+		const follow = (id: string | undefined) => sameRepo && id ? byChange.get(state.byId.get(id)?.changeId ?? '') : undefined;
+		const followAll = (ids: Set<string>) => new Set([...ids].map(follow).filter((id): id is string => !!id));
 		state = {
-			...state,
 			repoRoot: msg.repoRoot,
 			commits: msg.commits,
 			layout: layout(msg.commits),
 			byId: new Map(msg.commits.map(c => [c.id, c])),
 			files: new Map(),
+			selected: followAll(state.selected),
+			expanded: followAll(state.expanded),
+			focused: follow(state.focused),
+			anchor: follow(state.anchor),
 		};
-		// Selection and expansion follow changes (change ids), since commit ids change on rewrite.
-		const byChange = new Map(msg.commits.map(c => [c.changeId, c.id]));
-		const remap = (ids: Iterable<string>, previous: Map<string, string>) =>
-			new Set([...ids].map(id => byChange.get(previous.get(id) ?? '')).filter((x): x is string => !!x));
-		const prevChange = new Map(Object.entries(changeOfPrev));
-		state.selected = repoChanged ? new Set() : remap(state.selected, prevChange);
-		state.expanded = repoChanged ? new Set() : remap(state.expanded, prevChange);
-		state.focused = state.focused ? byChange.get(prevChange.get(state.focused) ?? '') : undefined;
-		changeOfPrev = Object.fromEntries(msg.commits.map(c => [c.id, c.changeId]));
 		renderHeader(msg.repositories, msg.repoRoot);
 		render(new Set(msg.highlight));
 		for (const id of state.expanded) {
@@ -79,7 +77,6 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 		render();
 	}
 });
-let changeOfPrev: Record<string, string> = {};
 
 // --- Rendering ------------------------------------------------------------------------------
 
@@ -99,7 +96,6 @@ function renderHeader(repositories: { root: string; name: string }[], current: s
 }
 
 function render(highlight = new Set<string>()): void {
-	vscode.setState({ expanded: [...state.expanded] });
 	if (state.commits.length === 0) {
 		rowsEl.replaceChildren(el('div', { class: 'hint' }, 'No changes to show.'));
 		return;
@@ -226,9 +222,10 @@ function graphCell(row: GraphRow, width: number, commit: GraphCommit): SVGSVGEle
 		if (line.kind === 'pass') {
 			d = `M ${x1} 0 L ${x1} ${ROW_H}`;
 		} else if (line.kind === 'in') {
-			d = x1 === x2 ? `M ${x1} 0 L ${x2} ${mid}` : `M ${x1} 0 C ${x1} ${mid * 0.6}, ${x2} ${mid * 0.4}, ${x2} ${mid}`;
+			// A curve between lanes; with x1 === x2 the same Bézier is simply a straight line.
+			d = `M ${x1} 0 C ${x1} ${mid * 0.6}, ${x2} ${mid * 0.4}, ${x2} ${mid}`;
 		} else if (line.kind === 'out') {
-			d = x1 === x2 ? `M ${x1} ${mid} L ${x2} ${ROW_H}` : `M ${x1} ${mid} C ${x1} ${mid * 1.6}, ${x2} ${mid * 1.4}, ${x2} ${ROW_H}`;
+			d = `M ${x1} ${mid} C ${x1} ${mid * 1.6}, ${x2} ${mid * 1.4}, ${x2} ${ROW_H}`;
 		} else {
 			d = `M ${x1} ${mid} L ${x1} ${ROW_H - 2}`;
 		}
@@ -274,7 +271,7 @@ function toggleExpand(id: string): void {
 // --- Selection and keyboard -----------------------------------------------------------------
 
 rowsEl.addEventListener('click', e => {
-	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+	const row = rowOf(e);
 	if (!row) {
 		return;
 	}
@@ -283,7 +280,7 @@ rowsEl.addEventListener('click', e => {
 
 // Double-click: the change's whole diff (`jj diff -r X`). Expanding is the twisty / Enter / →.
 rowsEl.addEventListener('dblclick', e => {
-	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+	const row = rowOf(e);
 	if (row && !(e.target as HTMLElement).classList.contains('twisty')) {
 		vscode.postMessage({ type: 'showDiff', id: row.dataset.id! });
 	}
@@ -291,7 +288,7 @@ rowsEl.addEventListener('dblclick', e => {
 
 // Right-click selects the row first (unless it is already part of the selection), like lists do.
 rowsEl.addEventListener('contextmenu', e => {
-	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+	const row = rowOf(e);
 	if (row && !state.selected.has(row.dataset.id!)) {
 		select(row.dataset.id!, false, false);
 	}
@@ -338,8 +335,9 @@ rowsEl.addEventListener('keydown', e => {
 			rowsEl.querySelector(`[data-id="${next}"]`)?.scrollIntoView({ block: 'nearest' });
 		}
 	} else if ((e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') && focusedCommit) {
+		// Enter/Space toggle; → only expands, ← only collapses.
 		const open = state.expanded.has(focusedCommit.id);
-		if (e.key === 'Enter' || e.key === ' ' || (e.key === 'ArrowRight') !== open) {
+		if ((e.key !== 'ArrowRight' || !open) && (e.key !== 'ArrowLeft' || open)) {
 			toggleExpand(focusedCommit.id);
 		}
 	} else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -357,7 +355,7 @@ let currentOp: RebaseOp | undefined;
 let currentKey = '';
 
 rowsEl.addEventListener('dragstart', e => {
-	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+	const row = rowOf(e);
 	if (!row) {
 		return;
 	}
@@ -374,7 +372,7 @@ rowsEl.addEventListener('dragstart', e => {
 });
 
 rowsEl.addEventListener('dragover', e => {
-	const row = (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+	const row = rowOf(e);
 	if (!row || dragSources.length === 0) {
 		return;
 	}
@@ -400,7 +398,7 @@ rowsEl.addEventListener('dragover', e => {
 	}
 	currentKey = key;
 	currentOp = { mode, sources: dragSources, placement, target };
-	rowsEl.querySelectorAll('.drop-onto, .drop-after, .drop-before').forEach(r => r.classList.remove('drop-onto', 'drop-after', 'drop-before'));
+	clearDropClasses();
 	row.classList.add(`drop-${placement}`);
 	dropLabel.textContent = rebaseCommand(currentOp, id => state.byId.get(id)?.changeId ?? id);
 	dropLabel.style.display = 'block';
@@ -429,6 +427,10 @@ function clearDropTarget(): void {
 	currentOp = undefined;
 	dropLabel.style.display = 'none';
 	previewEl.style.display = 'none';
+	clearDropClasses();
+}
+
+function clearDropClasses(): void {
 	rowsEl.querySelectorAll('.drop-onto, .drop-after, .drop-before').forEach(r => r.classList.remove('drop-onto', 'drop-after', 'drop-before'));
 }
 
@@ -446,8 +448,9 @@ function renderPreview(op: RebaseOp): void {
 		return before && before.parents.join() !== p.parents.join();
 	}).map(p => p.id));
 	const predictedLayout = layout(predicted);
+	const predictedById = new Map(predicted.map(c => [c.id, c]));
 	const rows = predictedLayout.rows.map(r => {
-		const commit = predicted.find(c => c.id === r.id)!;
+		const commit = predictedById.get(r.id)!;
 		const div = changeRow(commit, r, predictedLayout.width, false, true);
 		if (op.sources.includes(commit.id) || changedParents.has(commit.id)) {
 			div.classList.add('moved');
@@ -460,6 +463,11 @@ function renderPreview(op: RebaseOp): void {
 }
 
 // --- Helpers --------------------------------------------------------------------------------
+
+/** The change row an event happened in, if any. */
+function rowOf(e: Event): HTMLElement | null {
+	return (e.target as HTMLElement).closest<HTMLElement>('.row[data-id]');
+}
 
 function el(tag: string, attrs: Record<string, string> = {}, text?: string): HTMLElement {
 	const e = document.createElement(tag);
