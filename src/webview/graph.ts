@@ -13,6 +13,7 @@
 import css from './graph.css';
 import { COLORS, GraphLayout, GraphRow, layout, previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/layout';
 import { FromWebview, GraphCommit, GraphFile, rebaseCommand, short, ToWebview } from '../graph/protocol';
+import { statusLetter } from '../status';
 
 declare function acquireVsCodeApi(): { postMessage(msg: FromWebview): void };
 const vscode = acquireVsCodeApi();
@@ -181,7 +182,7 @@ function fileRow(commit: GraphCommit, file: GraphFile | undefined, row: GraphRow
 		div.append(el('span', { class: 'desc none' }, 'no changes'));
 		return div;
 	}
-	const letter = file.conflict ? '!' : { modified: 'M', added: 'A', removed: 'D', renamed: 'R', copied: 'C' }[file.status];
+	const letter = statusLetter(file);
 	const slash = Math.max(file.path.lastIndexOf('/'), file.path.lastIndexOf('\\'));
 	div.append(
 		el('span', { class: `status ${file.conflict ? 'conflict' : letter}` }, letter),

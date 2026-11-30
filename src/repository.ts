@@ -16,13 +16,13 @@ import {
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
+import { statusLetter } from './status';
 import { baseRev, toJjUri } from './uri';
 import { anyEvent, dispose, filterEvent, firstLine, isDescendant, shortId } from './util';
 import { computeUndoState, isBackgroundOperation, operationLabel, UndoState } from './undoStack';
 
 export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';
 
-const STATUS_LETTER: Record<JjFileStatus, string> = { modified: 'M', added: 'A', removed: 'D', renamed: 'R', copied: 'C' };
 const STATUS_COLOR: Record<JjFileStatus, string> = {
 	modified: 'jjDecoration.modifiedResourceForeground',
 	added: 'jjDecoration.addedResourceForeground',
@@ -57,7 +57,7 @@ export class Resource implements SourceControlResourceState {
 	}
 
 	get letter(): string {
-		return this.change.conflict ? '!' : STATUS_LETTER[this.change.status];
+		return statusLetter(this.change);
 	}
 
 	get color(): ThemeColor {

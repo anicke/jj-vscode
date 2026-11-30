@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import type { FileStatus } from './status';
 
 export interface Logger {
 	trace(message: string): void;
@@ -80,7 +81,7 @@ export function rebaseArgs(mode: RebaseMode, sources: string[], placement: Rebas
 	return ['rebase', ...sources.flatMap(s => [modeFlag, rev(s)]), ...targets.flatMap(t => [placeFlag, rev(t)])];
 }
 
-export type JjFileStatus = 'modified' | 'added' | 'removed' | 'copied' | 'renamed';
+export type JjFileStatus = FileStatus;
 
 export interface JjFileChange {
 	status: JjFileStatus;

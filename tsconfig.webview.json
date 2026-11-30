@@ -11,7 +11,8 @@
 	},
 	"include": [
 		"src/webview",
-		"src/graph"
+		"src/graph",
+		"src/status.ts"
 	],
 	"exclude": []
 }

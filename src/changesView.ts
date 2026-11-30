@@ -1,9 +1,12 @@
 /*---------------------------------------------------------------------------------------------
- *  "jj Changes" tree view: `jj log` as a list of changes, each expandable to its files.
+ *  "jj Changes" as a plain list (`"jj.changesView": "list"`; the default is the graph,
+ *  graphView.ts): `jj log` as a tree of changes, each expandable to its files.
  *
  *  Dragging changes onto another change rebases them (the drop opens a quick pick of rebase
- *  modes, each showing the exact jj command). This uses the stable TreeDragAndDropController
- *  API; a webview graph with drop zones between rows can replace it later.
+ *  modes, each showing the exact jj command), via the stable TreeDragAndDropController API.
+ *
+ *  ChangeNode / ChangeFileNode are also the argument type of the change commands, whichever
+ *  view they come from.
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
@@ -16,6 +19,7 @@ import { JjCommit, JjFileChange } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
 import { baseRev, toJjUri } from './uri';
+import { statusLetter } from './status';
 import { dispose, firstLine, shortId } from './util';
 
 export class ChangeNode {
@@ -119,8 +123,7 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 	private changeItem(node: ChangeNode): TreeItem {
 		const { commit, repository } = node;
 		const log = repository.log;
-		const index = log.findIndex(c => c.commitId === commit.commitId);
-		const next = log[index + 1];
+		const next = log[log.indexOf(commit) + 1];
 
 		const title = firstLine(commit.description) || l10n.t('(no description set)');
 		const item = new TreeItem(commit.empty && !commit.root ? `${title} ${l10n.t('(empty)')}` : title,
@@ -177,9 +180,8 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 
 	private fileItem(node: ChangeFileNode): TreeItem {
 		const item = new TreeItem(node.uri, TreeItemCollapsibleState.None);
-		const letter = node.change.conflict ? '!' : { modified: 'M', added: 'A', removed: 'D', renamed: 'R', copied: 'C' }[node.change.status];
 		const dir = path.dirname(node.change.path);
-		item.description = `${dir === '.' ? '' : dir}  ${letter}`.trim();
+		item.description = `${dir === '.' ? '' : dir}  ${statusLetter(node.change)}`.trim();
 		item.contextValue = 'changeFile';
 		item.command = { command: 'jj.change.openFile', title: l10n.t('Open Changes'), arguments: [node] };
 		return item;
