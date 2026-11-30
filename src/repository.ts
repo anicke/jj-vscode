@@ -141,8 +141,7 @@ export class Repository implements Disposable {
 		const rootUri = Uri.file(jj.root);
 
 		this.sourceControl = scm.createSourceControl('jj', 'jj', rootUri);
-		this.sourceControl.acceptInputCommand = { command: 'jj.describe', title: l10n.t('Describe'), arguments: [this.sourceControl] };
-		this.sourceControl.inputBox.placeholder = l10n.t('Description of the working-copy change (Ctrl+Enter to describe)');
+		this.updateAcceptInput();
 		this.sourceControl.quickDiffProvider = {
 			provideOriginalResource: uri => {
 				if (uri.scheme !== 'file' || !isDescendant(this.root, uri.fsPath) || !this._workingCopy) {
@@ -177,6 +176,9 @@ export class Repository implements Disposable {
 		}
 
 		this.disposables.push(workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('jj.inputBox.acceptAction')) {
+				this.updateAcceptInput();
+			}
 			if (e.affectsConfiguration('jj')) {
 				this.refresh();
 			}
@@ -185,6 +187,17 @@ export class Repository implements Disposable {
 
 	get root(): string {
 		return this.jj.root;
+	}
+
+	/** Ctrl+Enter in the input box: `jj describe` (default) or `jj commit` (describe + new). */
+	private updateAcceptInput(): void {
+		const commit = workspace.getConfiguration('jj', Uri.file(this.root)).get<string>('inputBox.acceptAction', 'describe') === 'commit';
+		this.sourceControl.acceptInputCommand = commit
+			? { command: 'jj.commit', title: l10n.t('Commit'), arguments: [this.sourceControl] }
+			: { command: 'jj.describe', title: l10n.t('Describe'), arguments: [this.sourceControl] };
+		this.sourceControl.inputBox.placeholder = commit
+			? l10n.t('Description (Ctrl+Enter to commit: describe @ and start a new change)')
+			: l10n.t('Description of the working-copy change (Ctrl+Enter to describe)');
 	}
 
 	/** `.jj/repo` is a directory, or (in secondary workspaces) a file pointing to one. */

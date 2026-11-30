@@ -308,6 +308,50 @@ test('gerrit: upload a change, submit it on the server, fetch, clean up the land
 	}
 });
 
+test('every contributed command is registered by the extension', async () => {
+	const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
+	const registered = new Set(await commands.getCommands(true));
+	const missing = pkg.contributes.commands.map((c: { command: string }) => c.command).filter((c: string) => !registered.has(c));
+	assert.deepEqual(missing, []);
+});
+
+test('keybinding path (no arguments): jj new, squash all, describe in editor, Ctrl+Enter setting', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'keys.txt');
+	await jj.new();
+	fs.writeFileSync(file, 'one\n');
+	await jj.describe('@', 'keys parent');
+	await repository.refresh();
+	await window.showTextDocument(Uri.file(file)); // commands act on the active editor's repo
+
+	// Alt+J N
+	const before = repository.workingCopy!.changeId;
+	await commands.executeCommand('jj.new');
+	await waitFor('new change', () => repository.workingCopy?.changeId !== before && repository.parents[0]?.changeId === before);
+
+	// Alt+J S: edit, then squash everything in @ into @-
+	fs.writeFileSync(file, 'one\ntwo\n');
+	await commands.executeCommand('jj.squashAll');
+	const [parent] = await jj.getCommits('@-');
+	assert.equal(parent.changeId, before);
+	assert.equal((await jj.show(parent.commitId, 'keys.txt'))?.toString(), 'one\ntwo\n');
+	await repository.refresh();
+	assert.equal(repository.workingCopyGroup.resourceStates.length, 0, '@ is empty after squash');
+
+	// Alt+J D
+	await commands.executeCommand('jj.describeInEditor');
+	await waitFor('description editor', () => window.visibleTextEditors.find(e => e.document.uri.fsPath.endsWith('.jjdescription')));
+	await commands.executeCommand('workbench.action.closeActiveEditor');
+
+	// jj.inputBox.acceptAction switches what Ctrl+Enter runs.
+	const config = workspace.getConfiguration('jj');
+	await config.update('inputBox.acceptAction', 'commit', vscode.ConfigurationTarget.Global);
+	await waitFor('accept = commit', () => repository.sourceControl.acceptInputCommand?.command === 'jj.commit');
+	await config.update('inputBox.acceptAction', undefined, vscode.ConfigurationTarget.Global);
+	await waitFor('accept = describe', () => repository.sourceControl.acceptInputCommand?.command === 'jj.describe');
+});
+
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
 	await commands.executeCommand('jj.graph.focus');
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);

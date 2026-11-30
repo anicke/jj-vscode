@@ -72,6 +72,26 @@ on Linux, macOS and Windows (integration tests on Linux).
   `jj undo`.
 - Colocated jj+git repos: offers to disable the built-in Git extension for the workspace.
 
+## Keyboard
+
+Chords under **Alt+J** (only in jj workspaces; remap any of them in Keyboard Shortcuts). With
+several repositories open they act on the repository of the active editor.
+
+| Keys | Action |
+|---|---|
+| **Alt+J N** | `jj new` |
+| **Alt+J C** | `jj commit`: describe @ with the input-box text (or ask) and start a new change |
+| **Alt+J S** | `jj squash`: move everything in @ into @- |
+| **Alt+J Shift+S** | move the selected lines (or the hunk at the cursor) into @- |
+| **Alt+J D** | describe @ in an editor tab (multi-line) |
+| **Alt+J E** | `jj edit`: pick a change to make the working copy |
+| **Alt+J U** / **Alt+J R** | undo / redo |
+| **Alt+J F** / **Alt+J P** | fetch / push (Upload to Gerrit in Gerrit mode) |
+
+In the jj views: **Ctrl+Z** / **Ctrl+Shift+Z** undo/redo, **Alt+↑/↓** reorders a change in its
+stack. In the Source Control input box, **Ctrl+Enter** describes @; set
+`"jj.inputBox.acceptAction": "commit"` to make it `jj commit` instead.
+
 ## Develop
 
 ```sh

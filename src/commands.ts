@@ -114,6 +114,43 @@ export class CommandCenter implements Disposable {
 		repository.sourceControl.inputBox.value = '';
 	}
 
+	/** Describe @ in an editor tab (multi-line), like `jj describe` without -m. */
+	@command('jj.describeInEditor', { repository: true })
+	async describeInEditor(repository: Repository): Promise<void> {
+		if (!repository.workingCopy) {
+			await repository.refresh();
+		}
+		if (repository.workingCopy) {
+			await this.descriptionEditor.open(repository, repository.workingCopy);
+		}
+	}
+
+	/** `jj edit`: pick which change to make the working copy. */
+	@command('jj.editPick', { repository: true })
+	async editPick(repository: Repository): Promise<void> {
+		type Pick = QuickPickItem & { commit: JjCommit };
+		const picks: Pick[] = repository.log.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => ({
+			label: firstLine(c.description) || l10n.t('(no description set)'),
+			description: [shortId(c.changeId), ...c.bookmarkLabels].join('  '),
+			commit: c,
+		}));
+		if (picks.length === 0) {
+			window.showInformationMessage(l10n.t('No other mutable changes to edit.'));
+			return;
+		}
+		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('jj edit: make this change the working copy'), matchOnDescription: true });
+		if (pick) {
+			await workspace.saveAll(false);
+			await this.mutate(repository, l10n.t('Editing…'), () => repository.jj.edit(ref(pick.commit)));
+		}
+	}
+
+	/** Push, or Upload to Gerrit in Gerrit mode (one keybinding for "send my work"). */
+	@command('jj.pushOrUpload', { repository: true })
+	async pushOrUpload(repository: Repository): Promise<void> {
+		await (repository.gerritMode ? this.gerritUpload(repository) : this.gitPush(repository));
+	}
+
 	// --- Resources --------------------------------------------------------------------------
 
 	@command('jj.openChange')
@@ -1062,8 +1099,12 @@ export class CommandCenter implements Disposable {
 			return repositories[0];
 		}
 
+		// Keybindings pass no argument: act on the repository of the file being edited.
 		const active = window.activeTextEditor?.document.uri;
 		const activeRepository = active && this.model.getRepository(active);
+		if (activeRepository) {
+			return activeRepository;
+		}
 		const picks = repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }))
 			.sort((a, b) => (a.repository === activeRepository ? -1 : b.repository === activeRepository ? 1 : 0));
 		return (await window.showQuickPick(picks, { placeHolder: l10n.t('Choose a repository') }))?.repository;

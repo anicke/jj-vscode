@@ -307,6 +307,23 @@
 				"command": "jj.gerrit.cleanupLanded",
 				"title": "Clean Up Changes Submitted in Gerrit",
 				"category": "jj"
+			},
+			{
+				"command": "jj.describeInEditor",
+				"title": "Describe Working Copy in Editor",
+				"category": "jj",
+				"icon": "$(edit)"
+			},
+			{
+				"command": "jj.editPick",
+				"title": "Edit Change… (jj edit)",
+				"category": "jj"
+			},
+			{
+				"command": "jj.pushOrUpload",
+				"title": "Push (or Upload to Gerrit)",
+				"category": "jj",
+				"icon": "$(cloud-upload)"
 			}
 		],
 		"views": {
@@ -466,6 +483,18 @@
 				{
 					"command": "jj.change.openInGerrit",
 					"when": "false"
+				},
+				{
+					"command": "jj.describeInEditor",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.editPick",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.pushOrUpload",
+					"when": "jj.hasRepository"
 				}
 			],
 			"scm/title": [
@@ -899,6 +928,56 @@
 				"key": "ctrl+shift+z",
 				"mac": "cmd+shift+z",
 				"when": "focusedView == jj.graph"
+			},
+			{
+				"command": "jj.new",
+				"key": "alt+j n",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.commit",
+				"key": "alt+j c",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.squashAll",
+				"key": "alt+j s",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.moveSelectedToParent",
+				"key": "alt+j shift+s",
+				"when": "jj.hasRepository && editorTextFocus && resourceScheme == file"
+			},
+			{
+				"command": "jj.describeInEditor",
+				"key": "alt+j d",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.editPick",
+				"key": "alt+j e",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.undo",
+				"key": "alt+j u",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.redo",
+				"key": "alt+j r",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.git.fetch",
+				"key": "alt+j f",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.pushOrUpload",
+				"key": "alt+j p",
+				"when": "jj.hasRepository"
 			}
 		],
 		"configuration": {
@@ -989,6 +1068,19 @@
 						"Never use Gerrit actions."
 					],
 					"markdownDescription": "Gerrit mode: *Upload to Gerrit* (`jj gerrit upload`) replaces *Push*, and changes submitted in Gerrit are offered for clean-up after a fetch. Configure with **jj: Set Up Gerrit…**."
+				},
+				"jj.inputBox.acceptAction": {
+					"type": "string",
+					"enum": [
+						"describe",
+						"commit"
+					],
+					"default": "describe",
+					"enumDescriptions": [
+						"Ctrl+Enter sets the description of @ (jj describe).",
+						"Ctrl+Enter describes @ and starts a new change on top (jj commit)."
+					],
+					"description": "What Ctrl+Enter in the Source Control input box does."
 				}
 			}
 		},
