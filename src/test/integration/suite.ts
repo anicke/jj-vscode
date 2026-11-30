@@ -172,7 +172,7 @@ test('askpass: git credential prompts during fetch are answered from a VS Code i
 		return /password/i.test(options?.placeHolder ?? '') ? 'hunter2' : 'jjuser';
 	};
 	try {
-		await repository.jj.gitFetchRemote('authtest').catch(() => undefined); // the fake server never succeeds
+		await repository.jj.gitFetch({ remote: 'authtest' }).catch(() => undefined); // the fake server never succeeds
 	} finally {
 		(vscode.window as { showInputBox: unknown }).showInputBox = original;
 		server.close();
