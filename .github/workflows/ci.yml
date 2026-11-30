@@ -1,0 +1,94 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }} · jj ${{ matrix.jj }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        # Oldest supported jj, and whatever is newest (catches template/flag changes early).
+        jj: ['0.44.0', latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install jj ${{ matrix.jj }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          case "${{ runner.os }}-${{ runner.arch }}" in
+            Linux-X64)   target=x86_64-unknown-linux-musl ;;
+            Linux-ARM64) target=aarch64-unknown-linux-musl ;;
+            macOS-ARM64) target=aarch64-apple-darwin ;;
+            macOS-X64)   target=x86_64-apple-darwin ;;
+            *) echo "unsupported runner ${{ runner.os }}-${{ runner.arch }}"; exit 1 ;;
+          esac
+          if [ "${{ matrix.jj }}" = latest ]; then
+            tag=$(gh release view --repo jj-vcs/jj --json tagName -q .tagName)
+          else
+            tag=v${{ matrix.jj }}
+          fi
+          mkdir -p "$RUNNER_TEMP/jj"
+          gh release download "$tag" --repo jj-vcs/jj --pattern "jj-${tag}-${target}.tar.gz" --output - | tar xz -C "$RUNNER_TEMP/jj"
+          echo "$RUNNER_TEMP/jj" >> "$GITHUB_PATH"
+
+      - run: jj --version
+
+      - run: npm ci
+
+      - name: Typecheck and bundle
+        run: npm run compile
+
+      - name: Backend tests (real jj, temp repos)
+        run: npm run test:backend
+
+      - name: Cache VS Code for integration tests
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: .vscode-test
+          key: vscode-test-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Integration tests (VS Code under Xvfb)
+        if: runner.os == 'Linux'
+        run: |
+          command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb)
+          xvfb-run -a npm run test:integration
+
+  package:
+    name: Package .vsix
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run package
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jj-vscode-vsix
+          path: '*.vsix'
+          if-no-files-found: error

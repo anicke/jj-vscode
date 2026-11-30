@@ -5,6 +5,20 @@
 	"version": "0.0.1",
 	"publisher": "jj-vscode",
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/anicke/jj-vscode.git"
+	},
+	"bugs": {
+		"url": "https://github.com/anicke/jj-vscode/issues"
+	},
+	"homepage": "https://github.com/anicke/jj-vscode#readme",
+	"keywords": [
+		"jj",
+		"jujutsu",
+		"scm",
+		"vcs"
+	],
 	"engines": {
 		"vscode": "^1.100.0"
 	},
@@ -799,6 +813,7 @@
 		"@types/node": "^22.0.0",
 		"@types/vscode": "~1.100.0",
 		"@vscode/test-electron": "^3.1.0",
+		"@vscode/vsce": "^4.1.1",
 		"esbuild": "^0.25.0",
 		"typescript": "^5.8.0"
 	},

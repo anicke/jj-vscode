@@ -1,8 +1,11 @@
 # jj-vscode
 
+[![CI](https://github.com/anicke/jj-vscode/actions/workflows/ci.yml/badge.svg)](https://github.com/anicke/jj-vscode/actions/workflows/ci.yml)
+
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
-Status: **Phases 1 and 2 done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
+Status: **Phases 1 and 2 done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`). CI tests jj 0.44.0 and the latest release
+on Linux and macOS.
 
 ## What works
 
@@ -57,6 +60,8 @@ npm run test:backend   # runs the jj backend against real temp repos (no VS Code
 npm run test:integration  # drives the extension in real VS Code (opens a window; uses
                           # /usr/share/code/code or $VSCODE_EXECUTABLE, else downloads one)
 ```
+
+`npm run package` builds a `.vsix` (CI uploads one as an artifact on every run).
 
 Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
 
