@@ -72,7 +72,7 @@ export class AutoFetcher implements Disposable {
 			// Most failures (credentials, network, no remote) won't fix themselves; stop trying
 			// until a manual fetch works.
 			this.pausedReason = reason;
-			this.repository.updateSyncStatusBar();
+			this.repository.updateStatusBar();
 			return false;
 		} finally {
 			clearTimeout(timeout);
@@ -83,7 +83,7 @@ export class AutoFetcher implements Disposable {
 	resume(): void {
 		if (this.pausedReason) {
 			this.pausedReason = undefined;
-			this.repository.updateSyncStatusBar();
+			this.repository.updateStatusBar();
 		}
 	}
 

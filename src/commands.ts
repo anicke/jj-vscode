@@ -14,13 +14,13 @@ import { GraphView } from './graphView';
 import type { RebaseOp } from './graph/layout';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
-import { Repository, Resource, shortId } from './repository';
+import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
 import { baseRev, toJjUri } from './uri';
 import { mergeCli } from './codeCli';
-import { relativePath } from './util';
+import { firstLine, relativePath, shortId } from './util';
 
 interface CommandOptions {
 	/** Resolve the repository from the arguments (SourceControl, Resource, or a quick pick). */
@@ -1185,9 +1185,6 @@ function paths(repository: Repository, resources: Resource[]): string[] {
 	return resources.map(r => relativePath(repository.root, r.resourceUri.fsPath));
 }
 
-function firstLine(text: string): string {
-	return text.split('\n')[0];
-}
 
 /** A change's first description line, or a placeholder. */
 function changeTitle(commit: JjCommit): string {

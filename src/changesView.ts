@@ -14,9 +14,9 @@ import {
 } from 'vscode';
 import { JjCommit, JjFileChange } from './jj';
 import { Model } from './model';
-import { Repository, shortId } from './repository';
+import { Repository } from './repository';
 import { baseRev, toJjUri } from './uri';
-import { dispose } from './util';
+import { dispose, firstLine, shortId } from './util';
 
 export class ChangeNode {
 	/** `origin` tells commands which view's selection applies. */
@@ -207,6 +207,3 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 	}
 }
 
-function firstLine(text: string): string {
-	return text.split('\n')[0];
-}

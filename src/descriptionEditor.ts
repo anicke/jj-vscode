@@ -9,8 +9,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { Disposable, l10n, LogOutputChannel, TextDocument, Uri, window, workspace } from 'vscode';
 import { JjCommit, ref } from './jj';
-import { Repository, shortId } from './repository';
-import { dispose } from './util';
+import { Repository } from './repository';
+import { dispose, shortId } from './util';
 
 interface Session {
 	repository: Repository;

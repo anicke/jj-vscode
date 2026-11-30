@@ -194,3 +194,12 @@ export function extractFilePathFromArgs(argv: string[], startIndex: number): str
 	// leading quote and return the path as-is
 	return path.slice(1);
 }
+
+/** Short form of a change or commit id, as shown throughout the UI. */
+export function shortId(id: string): string {
+	return id.slice(0, 8);
+}
+
+export function firstLine(text: string): string {
+	return text.split('\n')[0];
+}
