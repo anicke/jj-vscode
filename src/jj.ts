@@ -43,7 +43,12 @@ export interface JjCommit {
 	conflict: boolean;
 	empty: boolean;
 	immutable: boolean;
+	/** Local bookmark names. */
 	bookmarks: string[];
+	/** Local bookmarks for display: `name*` when not in sync with its remote. */
+	bookmarkLabels: string[];
+	/** Remote bookmarks pointing here, as `name@remote` (excluding the internal `@git`). */
+	remoteBookmarks: string[];
 	currentWorkingCopy: boolean;
 	divergent: boolean;
 	root: boolean;
@@ -99,6 +104,8 @@ const COMMIT_TEMPLATE = [
 	'json(self.current_working_copy())',
 	'json(self.divergent())',
 	'json(self.root())',
+	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.synced(), "", "*"))))',
+	'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))',
 ].join(' ++ "\\t" ++ ') + ' ++ "\\n"';
 
 const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + [
@@ -116,14 +123,14 @@ function lines(stdout: string): string[] {
 
 export function parseCommits(stdout: string): JjCommit[] {
 	return lines(stdout).map(line => {
-		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root] = line.split('\t').map(v => JSON.parse(v));
+		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks] = line.split('\t').map(v => JSON.parse(v));
 		return {
 			commitId: self.commit_id,
 			changeId: self.change_id,
 			parents: self.parents,
 			description: self.description,
 			author: self.author,
-			conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root,
+			conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks,
 		};
 	});
 }
@@ -165,6 +172,38 @@ function rev(id: string): string {
 		throw new Error(`Invalid revision id: ${id}`);
 	}
 	return id;
+}
+
+export interface PushPlan {
+	/** e.g. `bookmark: main [move forward from 00ffcb0e3cd7 to cbc2366b585d]` */
+	changes: string[];
+	/** Other informational lines jj printed (e.g. "Creating bookmark push-xyz …"). */
+	notes: string[];
+}
+
+/** Parse the stderr of `jj git push [--dry-run]`. */
+export function parsePushOutput(stderr: string): PushPlan {
+	const changes: string[] = [];
+	const notes: string[] = [];
+	let inChanges = false;
+	for (const line of stderr.split('\n')) {
+		if (/^Changes to push to /.test(line)) {
+			inChanges = true;
+		} else if (inChanges && /^\s+\S/.test(line)) {
+			changes.push(line.trim());
+		} else if (line.trim() && !/^Dry-run requested/.test(line)) {
+			inChanges = false;
+			notes.push(line.trim());
+		}
+	}
+	return { changes, notes };
+}
+
+/** What to push: nothing given = jj's default (tracked bookmarks between the remote and @). */
+export interface PushTarget {
+	bookmarks?: string[];
+	/** Push these changes, creating `push-<change id>` bookmarks for them if needed. */
+	changes?: string[];
 }
 
 // --- Process execution ----------------------------------------------------------------------
@@ -224,7 +263,11 @@ export class Jj {
 
 function execRaw(file: string, args: string[], cwd: string, binary: boolean): Promise<ExecResult<string | Buffer>> {
 	return new Promise((resolve, reject) => {
-		const child = spawn(file, args, { cwd, env: { ...process.env, JJ_EDITOR: 'false' }, stdio: ['ignore', 'pipe', 'pipe'] });
+		// GIT_TERMINAL_PROMPT=0: jj runs `git` for fetch/push; with no terminal attached, a credential
+		// prompt would hang forever. Credential helpers (gh, libsecret, ssh-agent) still work.
+		// TODO: askpass integration like VS Code's git extension (askpass.ts) for interactive auth.
+		const env = { ...process.env, JJ_EDITOR: 'false', GIT_TERMINAL_PROMPT: '0' };
+		const child = spawn(file, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		const out: Buffer[] = [];
 		const err: Buffer[] = [];
 		child.stdout.on('data', (b: Buffer) => out.push(b));
@@ -360,6 +403,57 @@ export class JjRepository {
 	 */
 	async squashChange(from: string, into: string, message: string | undefined): Promise<void> {
 		await this.exec(['squash', '--from', rev(from), '--into', rev(into), ...(message === undefined ? ['--use-destination-message'] : ['-m', message])]);
+	}
+
+	async listBookmarks(): Promise<string[]> {
+		const out = await this.exec(['bookmark', 'list', '-T', 'if(!remote, json(name) ++ "\\n")'], { ignoreWorkingCopy: true });
+		return lines(out).map(l => JSON.parse(l));
+	}
+
+	async setBookmark(name: string, revision: string, allowBackwards = false): Promise<void> {
+		await this.exec(['bookmark', 'set', ...(allowBackwards ? ['--allow-backwards'] : []), '-r', rev(revision), '--', name]);
+	}
+
+	async deleteBookmarks(names: string[]): Promise<void> {
+		await this.exec(['bookmark', 'delete', '--', ...names]);
+	}
+
+	/** Returns jj's summary of what was fetched (stderr). */
+	async gitFetch(): Promise<string> {
+		return this.run(async () => (await this.jj.exec(this.root, ['git', 'fetch'])).stderr);
+	}
+
+	async gitPush(target: PushTarget, dryRun: boolean): Promise<PushPlan> {
+		const args = ['git', 'push',
+			...(target.bookmarks ?? []).flatMap(b => ['-b', b]),
+			...(target.changes ?? []).flatMap(c => ['-c', rev(c)]),
+			...(dryRun ? ['--dry-run'] : [])];
+		return this.run(async () => parsePushOutput((await this.jj.exec(this.root, args)).stderr));
+	}
+
+	/**
+	 * Resolve conflicted files in @ with an external 3-way merge program, defined on the command
+	 * line so the user's jj config is untouched. The program gets `left right base output`.
+	 * jj pre-fills `output` with git-style conflict markers; if the program leaves it unchanged
+	 * (merge abandoned), jj keeps the conflict and this returns false.
+	 */
+	async resolveWith(program: string, programArgs: string[], paths: string[]): Promise<boolean> {
+		const tool = 'jj-vscode-merge';
+		const config = [
+			`--config=merge-tools.${tool}.program=${JSON.stringify(program)}`,
+			`--config=merge-tools.${tool}.merge-args=${JSON.stringify([...programArgs, '$left', '$right', '$base', '$output'])}`,
+			`--config=merge-tools.${tool}.merge-tool-edits-conflict-markers=true`,
+			`--config=merge-tools.${tool}.conflict-marker-style="git"`,
+		];
+		try {
+			await this.exec([...config, 'resolve', '--tool', tool, '--', ...paths.map(fileset)]);
+			return true;
+		} catch (err) {
+			if (err instanceof JjError && /unchanged or empty after the editor quit/.test(err.stderr)) {
+				return false;
+			}
+			throw err;
+		}
 	}
 
 	async revertOperation(id: string): Promise<void> {

@@ -4,7 +4,7 @@
 
 import { ExtensionContext, l10n, window, workspace } from 'vscode';
 import { ChangesView } from './changesView';
-import { CommandCenter } from './commands';
+import { CommandCenter, userDataDirFrom } from './commands';
 import { JjDecorationProvider } from './decorationProvider';
 import { JjFileSystemProvider } from './fileSystemProvider';
 import { Jj } from './jj';
@@ -15,6 +15,7 @@ import { OperationsView } from './operationsView';
 export interface TestApi {
 	model: Model;
 	changesView: ChangesView;
+	userDataDir: string | undefined;
 }
 
 export async function activate(context: ExtensionContext): Promise<TestApi | undefined> {
@@ -40,15 +41,17 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 
 	const model = new Model(jj, logger, context.workspaceState);
 	const changesView = new ChangesView(model);
+	const userDataDir = userDataDirFrom(context.globalStorageUri);
+	logger.info(`User data dir: ${userDataDir ?? '(unknown; the merge editor uses the default VS Code instance)'}`);
 	context.subscriptions.push(
 		model,
 		changesView,
-		new CommandCenter(model, changesView, logger),
+		new CommandCenter(model, changesView, logger, userDataDir),
 		new JjFileSystemProvider(model),
 		new JjDecorationProvider(model),
 		new OperationsView(model),
 	);
-	return { model, changesView };
+	return { model, changesView, userDataDir };
 }
 
 export function deactivate(): void { }

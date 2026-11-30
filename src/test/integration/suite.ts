@@ -5,9 +5,11 @@
 
 import * as assert from 'assert';
 import * as path from 'path';
-import { commands, extensions, Uri, workspace } from 'vscode';
+import * as fs from 'fs';
+import { commands, extensions, Range, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
+import { Resource } from '../../repository';
 import { toJjUri } from '../../uri';
 
 async function waitFor<T>(what: string, fn: () => T | undefined | false, timeoutMs = 15000): Promise<T> {
@@ -75,6 +77,47 @@ test('describe from the SCM input box', async ({ model }) => {
 	repository.sourceControl.inputBox.value = 'hello from vscode';
 	await commands.executeCommand('jj.describe', repository.sourceControl);
 	await waitFor('description', () => repository.workingCopy?.description === 'hello from vscode\n');
+});
+
+test('resolve a conflict in the merge editor (code --wait --merge, via jj resolve)', async ({ model, userDataDir }) => {
+	// The `code` CLI must reach *this* test instance, never the developer's own VS Code.
+	assert.equal(userDataDir, process.env.JJ_VSCODE_TEST_USER_DATA_DIR, `derived user data dir is the test instance (derived: ${userDataDir})`);
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'conflict.txt');
+
+	await jj.new();
+	fs.writeFileSync(file, 'base\n'); await jj.commit('cbase');
+	fs.writeFileSync(file, 'one\n'); await jj.commit('cone');
+	fs.writeFileSync(file, 'two\n'); await jj.commit('ctwo');
+	const [cbase] = await jj.getCommits('description(exact:"cbase\n")');
+	const [ctwo] = await jj.getCommits('description(exact:"ctwo\n")');
+	await jj.rebase('source', [ctwo.changeId], 'onto', [cbase.changeId]);
+	await jj.edit(ctwo.changeId);
+	await repository.refresh();
+	const conflict = await waitFor('conflict resource', () => repository.conflictsGroup.resourceStates[0] as Resource | undefined);
+
+	const resolving = commands.executeCommand('jj.resolve', conflict);
+
+	// The merge editor's tab input (TabInputTextMerge) has base/input1/input2/result URIs.
+	type MergeInput = { base: Uri; input1: Uri; input2: Uri; result: Uri };
+	const isMerge = (input: unknown): input is MergeInput => !!input && typeof input === 'object' && 'result' in input && 'input1' in input;
+	const tab = await waitFor('merge editor tab', () => window.tabGroups.all.flatMap(g => g.tabs).find(t => isMerge(t.input)), 30000);
+	const result = (tab.input as MergeInput).result;
+	const doc = await workspace.openTextDocument(result);
+	// jj pre-fills the output with conflict markers; the merge editor then replaces them with its
+	// own starting result (base + non-conflicting changes). Edit only after that, as a user would.
+	await waitFor('merge editor to initialize the result', () => !doc.getText().includes('<<<<<<<'), 30000);
+	const edit = new WorkspaceEdit();
+	edit.replace(result, new Range(0, 0, doc.lineCount, 0), 'merged by test\n');
+	await workspace.applyEdit(edit);
+	await doc.save();
+	await window.tabGroups.close(tab);
+
+	await resolving;
+	await waitFor('conflict gone', () => repository.conflictsGroup.resourceStates.length === 0);
+	assert.equal(fs.readFileSync(file, 'utf8'), 'merged by test\n');
+	assert.ok(!repository.workingCopy?.conflict);
 });
 
 export async function run(): Promise<void> {

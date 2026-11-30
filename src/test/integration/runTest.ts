@@ -48,7 +48,7 @@ async function main(): Promise<void> {
 		extensionDevelopmentPath,
 		extensionTestsPath,
 		launchArgs: [repo, '--disable-extensions', '--user-data-dir', userDataDir, '--skip-welcome', '--skip-release-notes'],
-		extensionTestsEnv: { JJ_VSCODE_TEST_REPO: repo },
+		extensionTestsEnv: { JJ_VSCODE_TEST_REPO: repo, JJ_VSCODE_TEST_USER_DATA_DIR: userDataDir },
 	});
 }
 

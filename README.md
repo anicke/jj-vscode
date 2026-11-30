@@ -2,7 +2,7 @@
 
 Source control for [Jujutsu (jj)](https://jj-vcs.dev) in VS Code, using only stable VS Code APIs.
 
-Status: **Phase 1 done, Phase 2 in progress.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
+Status: **Phase 1 done, Phase 2 mostly done.** Requires jj ≥ 0.44 on `PATH` (or set `jj.path`).
 
 ## What works
 
@@ -22,6 +22,17 @@ Status: **Phase 1 done, Phase 2 in progress.** Requires jj ≥ 0.44 on `PATH` (o
   - Context menu: New on top (multi-select = merge), Edit, Describe, Rebase onto… (with
     revset input), Squash into parent, Abandon, Copy change ID.
   - After a rebase, a notification reports new conflicts and offers Undo.
+  - Bookmarks: Set Bookmark… (create or move; confirms before moving backwards/sideways),
+    Delete Bookmark…; out-of-sync bookmarks show as `main*`, remote ones as `main@origin`.
+  - Push a change: pushes its bookmarks, or creates `push-<change id>` for it.
+- **Fetch / Push** (SCM and Changes view title bars): `jj git fetch`; push always runs
+  `jj git push --dry-run` first and shows exactly what will move (and whether it is a force
+  push) before asking. Git credential prompts are disabled (`GIT_TERMINAL_PROMPT=0`), so auth
+  must come from a credential helper or ssh-agent for now.
+- **Conflicts**: conflicted files in @ open in VS Code's 3-way merge editor
+  (`jj resolve` with an on-the-fly merge tool that runs `code --wait --merge`). Closing the
+  editor without completing the merge keeps the conflict. For a conflicted change elsewhere,
+  "Resolve Conflicts…" runs `jj new <change>` so you resolve on top of it (the jj way).
 - **jj Operations view**: the op log, with undo/redo state; per-op "Undo this operation"
   (`jj op revert`), "Restore to here" (`jj op restore`), and click to `jj op show`.
 - **Undo / Redo** (Ctrl+Z / Ctrl+Shift+Z in the SCM and Operations views). These keep
@@ -67,5 +78,5 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 - `ui.editor="false"` guard is POSIX-only (Windows needs a different no-op editor).
 - Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
   only (no between-row drop zones). A webview graph can replace it.
-- Rest of Phase 2: bookmarks, git fetch/push, line-level squash, conflict resolution in
-  the merge editor.
+- No askpass integration yet for interactive git credentials during fetch/push.
+- Rest of Phase 2: moving selected lines into the parent (line-level squash).

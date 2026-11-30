@@ -195,6 +195,47 @@
 				"title": "Move Change Down in Stack",
 				"category": "jj",
 				"icon": "$(arrow-down)"
+			},
+			{
+				"command": "jj.change.setBookmark",
+				"title": "Set Bookmark…",
+				"category": "jj",
+				"icon": "$(bookmark)"
+			},
+			{
+				"command": "jj.change.deleteBookmark",
+				"title": "Delete Bookmark…",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.push",
+				"title": "Push",
+				"category": "jj",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "jj.git.fetch",
+				"title": "Fetch (jj git fetch)",
+				"category": "jj",
+				"icon": "$(cloud-download)"
+			},
+			{
+				"command": "jj.git.push",
+				"title": "Push (jj git push)",
+				"category": "jj",
+				"icon": "$(cloud-upload)"
+			},
+			{
+				"command": "jj.resolve",
+				"title": "Resolve in Merge Editor",
+				"category": "jj",
+				"icon": "$(git-merge)"
+			},
+			{
+				"command": "jj.change.resolve",
+				"title": "Resolve Conflicts…",
+				"category": "jj",
+				"icon": "$(git-merge)"
 			}
 		],
 		"views": {
@@ -288,6 +329,26 @@
 				{
 					"command": "jj.change.moveDown",
 					"when": "false"
+				},
+				{
+					"command": "jj.change.setBookmark",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.deleteBookmark",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.push",
+					"when": "false"
+				},
+				{
+					"command": "jj.resolve",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.resolve",
+					"when": "false"
 				}
 			],
 			"scm/title": [
@@ -324,6 +385,16 @@
 				{
 					"command": "jj.showOutput",
 					"group": "9_output",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.git.fetch",
+					"group": "2_remote@1",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.git.push",
+					"group": "2_remote@2",
 					"when": "scmProvider == jj"
 				}
 			],
@@ -364,6 +435,16 @@
 					"command": "jj.openChange",
 					"group": "1_open",
 					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.resolve",
+					"group": "inline@0",
+					"when": "scmProvider == jj && scmResourceGroup == conflicts"
+				},
+				{
+					"command": "jj.resolve",
+					"group": "1_open@0",
+					"when": "scmProvider == jj && scmResourceGroup == conflicts"
 				}
 			],
 			"view/title": [
@@ -394,7 +475,17 @@
 				},
 				{
 					"command": "jj.changes.refresh",
+					"group": "navigation@5",
+					"when": "view == jj.changes"
+				},
+				{
+					"command": "jj.git.fetch",
 					"group": "navigation@3",
+					"when": "view == jj.changes"
+				},
+				{
+					"command": "jj.git.push",
+					"group": "navigation@4",
 					"when": "view == jj.changes"
 				}
 			],
@@ -468,6 +559,31 @@
 					"command": "jj.change.copyId",
 					"group": "9_copy@1",
 					"when": "view == jj.changes && viewItem =~ /^change/"
+				},
+				{
+					"command": "jj.change.setBookmark",
+					"group": "4_bookmark@1",
+					"when": "view == jj.changes && viewItem =~ /^change/"
+				},
+				{
+					"command": "jj.change.deleteBookmark",
+					"group": "4_bookmark@2",
+					"when": "view == jj.changes && viewItem =~ /\\bbookmarked\\b/"
+				},
+				{
+					"command": "jj.change.push",
+					"group": "4_bookmark@3",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
+					"command": "jj.change.resolve",
+					"group": "inline@0",
+					"when": "view == jj.changes && viewItem =~ /\\bconflict\\b/"
+				},
+				{
+					"command": "jj.change.resolve",
+					"group": "2_rewrite@0",
+					"when": "view == jj.changes && viewItem =~ /\\bconflict\\b/"
 				}
 			]
 		},

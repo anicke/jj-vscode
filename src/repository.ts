@@ -63,7 +63,9 @@ export class Resource implements SourceControlResourceState {
 	}
 
 	get command(): Command {
-		return { command: 'jj.openChange', title: l10n.t('Open Changes'), arguments: [this] };
+		return this.change.conflict
+			? { command: 'jj.resolve', title: l10n.t('Resolve in Merge Editor'), arguments: [this] }
+			: { command: 'jj.openChange', title: l10n.t('Open Changes'), arguments: [this] };
 	}
 
 	get decorations(): SourceControlResourceDecorations {

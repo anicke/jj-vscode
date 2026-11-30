@@ -5,9 +5,10 @@
  *  extensions/git/src/commands.ts (CommandCenter); the commands themselves are jj-specific.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'fs';
 import * as path from 'path';
 import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
-import { JjCommit, JjError, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
@@ -42,7 +43,13 @@ export class CommandCenter implements Disposable {
 
 	private disposables: Disposable[];
 
-	constructor(private readonly model: Model, private readonly changesView: ChangesView, private readonly logger: LogOutputChannel) {
+	constructor(
+		private readonly model: Model,
+		private readonly changesView: ChangesView,
+		private readonly logger: LogOutputChannel,
+		/** This VS Code's user data dir, so the `code` CLI talks to this instance (see mergeCli). */
+		private readonly userDataDir: string | undefined,
+	) {
 		this.disposables = Commands.map(({ commandId, method, options }) =>
 			commands.registerCommand(commandId, async (...args: any[]) => {
 				try {
@@ -460,6 +467,144 @@ export class CommandCenter implements Disposable {
 			});
 	}
 
+	// --- Bookmarks and remotes --------------------------------------------------------------
+
+	@command('jj.change.setBookmark')
+	async setBookmark(node: ChangeNode): Promise<void> {
+		const { repository, commit } = node;
+		const existing = await repository.jj.listBookmarks();
+		type Pick = QuickPickItem & { name?: string };
+		const picks: Pick[] = [
+			{ label: l10n.t('$(add) New bookmark…') },
+			...existing.map(name => ({
+				label: `$(bookmark) ${name}`,
+				description: commit.bookmarks.includes(name) ? l10n.t('already here') : undefined,
+				name,
+			})),
+		];
+		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('Set bookmark on {0}', shortId(commit.changeId)) });
+		if (!pick) {
+			return;
+		}
+		const name = pick.name ?? await window.showInputBox({
+			prompt: l10n.t('New bookmark name'),
+			validateInput: v => !v.trim() ? l10n.t('Enter a name') : existing.includes(v.trim()) ? l10n.t('Bookmark exists; pick it from the list to move it') : undefined,
+		});
+		if (!name) {
+			return;
+		}
+		try {
+			await this.mutate(repository, l10n.t('Setting bookmark…'), () => repository.jj.setBookmark(name.trim(), ref(commit)));
+		} catch (err) {
+			if (!(err instanceof JjError && /backwards or sideways/.test(err.stderr))) {
+				throw err;
+			}
+			if (await this.confirm(l10n.t('Move bookmark "{0}" backwards or sideways to {1}?', name, shortId(commit.changeId)), l10n.t('Move Bookmark'),
+				l10n.t('{0} is not a descendant of where the bookmark is now. Pushing it will need a force push.', shortId(commit.changeId)))) {
+				await this.mutate(repository, l10n.t('Setting bookmark…'), () => repository.jj.setBookmark(name.trim(), ref(commit), true));
+			}
+		}
+	}
+
+	@command('jj.change.deleteBookmark')
+	async deleteBookmark(node: ChangeNode): Promise<void> {
+		const { repository, commit } = node;
+		const names = commit.bookmarks.length === 1 ? commit.bookmarks
+			: (await window.showQuickPick(commit.bookmarks.map(b => ({ label: b, picked: false })), { canPickMany: true, placeHolder: l10n.t('Bookmarks to delete') }))?.map(p => p.label);
+		if (!names?.length) {
+			return;
+		}
+		if (!await this.confirm(l10n.t('Delete bookmark {0}?', names.join(', ')), l10n.t('Delete'), l10n.t('The deletion is propagated to the remote on the next push. Changes are not abandoned.'))) {
+			return;
+		}
+		await this.mutate(repository, l10n.t('Deleting bookmark…'), () => repository.jj.deleteBookmarks(names), l10n.t('Deleted bookmark {0}.', names.join(', ')));
+	}
+
+	@command('jj.git.fetch', { repository: true })
+	async gitFetch(repository: Repository): Promise<void> {
+		const summary = await this.withProgress(l10n.t('Fetching…'), () => repository.jj.gitFetch());
+		await repository.refresh();
+		const lines = summary.split('\n').map(l => l.trim()).filter(Boolean);
+		window.setStatusBarMessage(`$(cloud-download) ${lines.length ? lines.join(' · ') : l10n.t('Fetched.')}`, 6000);
+	}
+
+	@command('jj.git.push', { repository: true })
+	async gitPush(repository: Repository): Promise<void> {
+		await this.push(repository, {});
+	}
+
+	@command('jj.change.push')
+	async pushChange(node: ChangeNode): Promise<void> {
+		const commits = this.changesView.selectionFor(node).map(n => n.commit);
+		// Push existing bookmarks as they are; give bookmark-less changes a push-<id> bookmark.
+		const bookmarks = commits.flatMap(c => c.bookmarks);
+		const changes = commits.filter(c => c.bookmarks.length === 0).map(ref);
+		await this.push(node.repository, { bookmarks, changes });
+	}
+
+	/** Dry run first and show exactly what would be pushed, then push on confirmation. */
+	private async push(repository: Repository, target: PushTarget): Promise<void> {
+		await workspace.saveAll(false);
+		const plan = await this.withProgress(l10n.t('Checking what to push…'), () => repository.jj.gitPush(target, true));
+		if (plan.changes.length === 0) {
+			window.showInformationMessage(plan.notes.join('\n') || l10n.t('Nothing to push.'));
+			return;
+		}
+		const force = plan.changes.some(c => /move sideways|move backward/.test(c));
+		const proceed = await this.confirm(
+			force ? l10n.t('Force push to the remote?') : l10n.t('Push to the remote?'),
+			force ? l10n.t('Force Push') : l10n.t('Push'),
+			[...plan.notes.filter(n => !/^Changes to push/.test(n)), ...plan.changes].join('\n'));
+		if (!proceed) {
+			return;
+		}
+		const result = await this.withProgress(l10n.t('Pushing…'), () => repository.jj.gitPush(target, false));
+		await repository.refresh();
+		window.setStatusBarMessage(`$(cloud-upload) ${l10n.t('Pushed: {0}', result.changes.join(' · ') || l10n.t('done'))}`, 6000);
+	}
+
+	// --- Conflicts ------------------------------------------------------------------------------
+
+	/**
+	 * Resolve a conflicted file in VS Code's 3-way merge editor: `jj resolve` runs
+	 * `code --wait --merge left right base output`, which opens the merge editor in this window
+	 * and returns when the merge is completed (or the editor is closed).
+	 */
+	@command('jj.resolve')
+	async resolve(resource: Resource, selection?: Resource[]): Promise<void> {
+		const resources = (selection ?? [resource]).filter(r => r.change.conflict);
+		if (resources.length === 0) {
+			return;
+		}
+		const repository = resources[0].repository;
+		const { program, args } = mergeCli(this.userDataDir);
+		await workspace.saveAll(false);
+
+		const names = resources.map(r => path.basename(r.change.path)).join(', ');
+		const resolved = await window.withProgress({
+			location: ProgressLocation.Notification,
+			title: l10n.t('Resolving {0}: use "Complete Merge" in the merge editor, or close it to keep the conflict.', names),
+		}, () => repository.jj.resolveWith(program, args, paths(repository, resources)));
+
+		await repository.refresh();
+		if (resolved) {
+			window.setStatusBarMessage(l10n.t('$(check) Resolved {0}', names), 5000);
+		} else {
+			window.setStatusBarMessage(l10n.t('Merge abandoned; {0} is still conflicted.', names), 5000);
+		}
+	}
+
+	/** jj's way to resolve conflicts in a change: start a new change on top of it, resolve there. */
+	@command('jj.change.resolve')
+	async resolveChange(node: ChangeNode): Promise<void> {
+		if (!node.commit.currentWorkingCopy) {
+			await workspace.saveAll(false);
+			await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new([ref(node.commit)]));
+		}
+		await commands.executeCommand('workbench.view.scm');
+		window.showInformationMessage(l10n.t('Conflicted files are listed under "Conflicts". Resolve them, then squash the resolution into {0} if you like.', shortId(node.commit.changeId)));
+	}
+
 	// --- Helpers ------------------------------------------------------------------------------
 
 	/**
@@ -549,4 +694,48 @@ function firstLine(text: string): string {
 
 function describeCommit(commit: JjCommit): string {
 	return `${shortId(commit.changeId)} "${firstLine(commit.description) || l10n.t('(no description set)')}"`;
+}
+
+/**
+ * How to open the merge editor in *this* VS Code from a child process. In a remote extension
+ * host, VSCODE_IPC_HOOK_CLI routes the CLI to this window. Locally it is not set, and the CLI
+ * finds the running instance by user data dir, so pass ours explicitly (it differs from the
+ * default for portable installs, `--user-data-dir`, and tests).
+ */
+export function mergeCli(userDataDir: string | undefined): { program: string; args: string[] } {
+	const target = !process.env.VSCODE_IPC_HOOK_CLI && userDataDir ? ['--user-data-dir', userDataDir] : [];
+	return { program: findCodeCli(), args: ['--wait', '--reuse-window', ...target, '--merge'] };
+}
+
+/** `<userDataDir>/User/[profiles/<id>/]globalStorage/<ext>` → `<userDataDir>`. */
+export function userDataDirFrom(globalStorage: Uri): string | undefined {
+	// Recent VS Code versions use `vscode-userdata:` with the file-system path as the URI path.
+	if (globalStorage.scheme !== 'file' && globalStorage.scheme !== 'vscode-userdata') {
+		return undefined;
+	}
+	for (let dir = globalStorage.with({ scheme: 'file' }).fsPath; dir !== path.dirname(dir); dir = path.dirname(dir)) {
+		if (path.basename(dir) === 'User') {
+			return path.dirname(dir);
+		}
+	}
+	return undefined;
+}
+
+/**
+ * The `code` CLI of the running VS Code: `<appRoot>/bin/<name>` on macOS,
+ * `<appRoot>/../../bin/<name>` on Linux/Windows. Falls back to `code` on PATH.
+ */
+function findCodeCli(): string {
+	const names = process.platform === 'win32'
+		? ['code.cmd', 'code-insiders.cmd', 'codium.cmd']
+		: ['code', 'code-insiders', 'codium', 'code-oss'];
+	for (const dir of [path.join(env.appRoot, 'bin'), path.join(env.appRoot, '..', '..', 'bin')]) {
+		for (const name of names) {
+			const candidate = path.join(dir, name);
+			if (fs.existsSync(candidate)) {
+				return candidate;
+			}
+		}
+	}
+	return 'code';
 }

@@ -8,7 +8,8 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { Jj, JjRepository, Logger, rebaseArgs, ref } from '../jj';
+import { execFileSync } from 'node:child_process';
+import { Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, operationLabel } from '../undoStack';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
@@ -259,4 +260,123 @@ test('squash a whole change into its parent combines descriptions without an edi
 	const merged = log.find(c => c.changeId === B.changeId)!;
 	assert.equal(merged.description, 'B\n\nC\n');
 	assert.equal((await repo.show(merged.commitId, 'C.txt'))?.toString(), 'C\n');
+});
+
+// --- Phase 2: bookmarks, fetch, push ----------------------------------------------------------
+
+test('parsePushOutput', () => {
+	const plan = parsePushOutput([
+		'Creating bookmark push-zyqtrrununyk for revision zyqtrrununyk',
+		'Changes to push to origin:',
+		'  bookmark: push-zyqtrrununyk [add to 82cfae024df5]',
+		'  bookmark: main [move forward from 00ffcb0e3cd7 to cbc2366b585d]',
+		'Dry-run requested, not pushing.',
+	].join('\n'));
+	assert.deepEqual(plan.changes, ['bookmark: push-zyqtrrununyk [add to 82cfae024df5]', 'bookmark: main [move forward from 00ffcb0e3cd7 to cbc2366b585d]']);
+	assert.deepEqual(plan.notes, ['Creating bookmark push-zyqtrrununyk for revision zyqtrrununyk']);
+	assert.deepEqual(parsePushOutput('Nothing changed.\n'), { changes: [], notes: ['Nothing changed.'] });
+});
+
+test('bookmarks: set, refuse backwards unless allowed, delete', async () => {
+	const { root, repo } = await makeRepo();
+	const { A, B } = await stack(root, repo);
+	await repo.setBookmark('feat', ref(B));
+	assert.deepEqual(await repo.listBookmarks(), ['feat']);
+	let [b] = await repo.getCommits(ref(B));
+	assert.deepEqual(b.bookmarks, ['feat']);
+	assert.deepEqual(b.bookmarkLabels, ['feat']);
+
+	await assert.rejects(repo.setBookmark('feat', ref(A)), /backwards or sideways/);
+	await repo.setBookmark('feat', ref(A), true);
+	assert.deepEqual((await repo.getCommits(ref(A)))[0].bookmarks, ['feat']);
+
+	await repo.deleteBookmarks(['feat']);
+	assert.deepEqual(await repo.listBookmarks(), []);
+	[b] = await repo.getCommits(ref(B));
+	assert.deepEqual(b.bookmarks, []);
+});
+
+test('push: dry run changes nothing; push and fetch against a bare remote', async () => {
+	const { root, repo, jj } = await makeRepo();
+	const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-remote-'));
+	execFileSync('git', ['init', '--quiet', '--bare', remote]);
+	await jj.exec(root, ['git', 'remote', 'add', 'origin', remote]);
+	const { B, C } = await stack(root, repo);
+	await repo.setBookmark('main', ref(B));
+
+	// Dry run reports the change but pushes nothing.
+	let plan = await repo.gitPush({ bookmarks: ['main'] }, true);
+	assert.equal(plan.changes.length, 1);
+	assert.match(plan.changes[0], /bookmark: main \[add to/);
+	assert.throws(() => execFileSync('git', ['--git-dir', remote, 'rev-parse', 'main'], { stdio: 'pipe' }));
+
+	plan = await repo.gitPush({ bookmarks: ['main'] }, false);
+	assert.equal(execFileSync('git', ['--git-dir', remote, 'rev-parse', 'main']).toString().trim(), B.commitId);
+	let [b] = await repo.getCommits(ref(B));
+	assert.deepEqual(b.remoteBookmarks, ['main@origin']);
+	assert.deepEqual(b.bookmarkLabels, ['main'], 'in sync → no *');
+
+	// Moving the bookmark makes it unsynced (main*); default push picks it up.
+	await repo.setBookmark('main', ref(C));
+	const [c] = await repo.getCommits(ref(C));
+	assert.deepEqual(c.bookmarkLabels, ['main*']);
+	plan = await repo.gitPush({}, true);
+	assert.match(plan.changes[0], /move forward/);
+
+	// Pushing a change without a bookmark creates push-<id>; the dry run must not create it.
+	await repo.describe('@', 'wip');
+	const [wc] = await repo.getCommits('@');
+	plan = await repo.gitPush({ changes: [ref(wc)] }, true);
+	assert.match(plan.changes.join('\n'), /push-/);
+	assert.deepEqual(await repo.listBookmarks(), ['main'], 'dry run did not create a bookmark');
+
+	// Fetch: someone else moves main on the remote.
+	const [aBefore] = await repo.getCommits('description(exact:"A\n")');
+	execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', aBefore.commitId]);
+	await repo.gitFetch();
+	const [a] = await repo.getCommits('description(exact:"A\n")');
+	assert.deepEqual(a.remoteBookmarks, ['main@origin']);
+});
+
+// --- Phase 2: conflict resolution -------------------------------------------------------------
+
+test('resolveWith: external merge program resolves, or leaves the conflict when abandoned', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', 'base\n');
+	await repo.commit('base');
+	write(root, 'f.txt', 'one\n');
+	await repo.commit('one');
+	write(root, 'f.txt', 'two\n');
+	await repo.commit('two');
+	const log = await repo.getLog('mutable()', 50);
+	const base = log.find(c => c.description === 'base\n')!;
+	const two = log.find(c => c.description === 'two\n')!;
+	await repo.rebase('source', [ref(two)], 'onto', [ref(base)]);
+	await repo.edit(ref(two));
+	assert.ok((await repo.getWorkingCopy()).conflict);
+
+	// The "merge editor": a script that receives left right base output.
+	const tool = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-tool-')), 'tool.js');
+	fs.writeFileSync(tool, `
+		const fs = require('fs');
+		const [left, right, base, output] = process.argv.slice(2);
+		fs.writeFileSync(output + '.seen', JSON.stringify({
+			left: fs.readFileSync(left, 'utf8'), right: fs.readFileSync(right, 'utf8'),
+			base: fs.readFileSync(base, 'utf8'), output: fs.readFileSync(output, 'utf8') }));
+		if (process.env.RESOLVE) fs.writeFileSync(output, 'merged\\n');
+	`);
+
+	// Abandoned (output untouched) → still conflicted.
+	assert.equal(await repo.resolveWith(process.execPath, [tool], ['f.txt']), false);
+	assert.ok((await repo.getWorkingCopy()).conflict);
+
+	process.env.RESOLVE = '1';
+	try {
+		assert.equal(await repo.resolveWith(process.execPath, [tool], ['f.txt']), true);
+	} finally {
+		delete process.env.RESOLVE;
+	}
+	const wc = await repo.getWorkingCopy();
+	assert.ok(!wc.conflict);
+	assert.equal(read(root, 'f.txt'), 'merged\n');
 });

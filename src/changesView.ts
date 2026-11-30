@@ -135,7 +135,9 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 				: undefined;
 		item.description = [
 			shortId(commit.changeId),
-			commit.bookmarks.length ? commit.bookmarks.join(' ') : undefined,
+			...commit.bookmarkLabels,
+			// Remote bookmarks are only worth showing when the local one is elsewhere (or absent).
+			...commit.remoteBookmarks.filter(r => !commit.bookmarks.includes(r.slice(0, r.lastIndexOf('@')))),
 			commit.divergent ? l10n.t('divergent') : undefined,
 			parentHint,
 		].filter(Boolean).join('  ');
@@ -149,8 +151,8 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 
 		const tooltip = new MarkdownString(undefined, true);
 		tooltip.appendMarkdown(`**${shortId(commit.changeId)}** \`${shortId(commit.commitId)}\``);
-		if (commit.bookmarks.length) {
-			tooltip.appendMarkdown(` · $(bookmark) ${commit.bookmarks.join(', ')}`);
+		if (commit.bookmarkLabels.length || commit.remoteBookmarks.length) {
+			tooltip.appendMarkdown(` · $(bookmark) ${[...commit.bookmarkLabels, ...commit.remoteBookmarks].join(', ')}`);
 		}
 		tooltip.appendMarkdown(`\n\n${commit.author.name} <${commit.author.email}> · ${new Date(commit.author.timestamp).toLocaleString()}\n\n`);
 		tooltip.appendText(commit.description || l10n.t('(no description set)'));
@@ -167,6 +169,8 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 			commit.immutable ? 'immutable' : 'mutable',
 			commit.currentWorkingCopy ? 'wc' : '',
 			commit.parents.length === 1 ? 'singleParent' : '',
+			commit.bookmarks.length ? 'bookmarked' : '',
+			commit.conflict ? 'conflict' : '',
 		].filter(Boolean).join(' ');
 		return item;
 	}
