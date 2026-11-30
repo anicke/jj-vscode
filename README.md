@@ -7,7 +7,7 @@ a commit graph you can rebase by drag and drop, undo that keeps your edits, the 
 for conflicts, and Gerrit uploads.
 
 **Requirements:** jj 0.44 or newer on `PATH` (or set `jj.path`). Works with colocated jj + git
-repositories. Tested on Linux, macOS and Windows against jj 0.44 and the latest release.
+repositories. Tested on Linux and Windows against jj 0.44 and the latest release.
 
 ## Working copy
 

@@ -15,7 +15,7 @@
 - **Conflicts** in VS Code's merge editor.
 - **Gerrit**: upload with options, open in Gerrit, clean-up of submitted changes after fetch.
 - **Keyboard**: Alt+J chords for the core workflow.
-- **CI**: Linux, macOS, Windows × jj 0.44 and latest; integration tests in real VS Code.
+- **CI**: Linux and Windows × jj 0.44 and latest; integration tests in real VS Code.
 
 ## Next
 
@@ -37,4 +37,5 @@
   automated test.
 - The graph is drawn from the changes in the shown revset; parents outside it appear as short
   dashed stubs.
-- Integration tests run on Linux only; macOS and Windows run the backend tests.
+- Integration tests run on Linux only; Windows runs the backend tests. macOS is not tested in CI
+  (its runners kept failing to start); it shares the POSIX code paths with Linux.
