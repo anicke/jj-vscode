@@ -2,7 +2,9 @@
 	"compilerOptions": {
 		"module": "commonjs",
 		"target": "ES2022",
-		"lib": ["ES2022"],
+		"lib": [
+			"ES2022"
+		],
 		"outDir": "out",
 		"rootDir": "src",
 		"strict": true,
@@ -12,5 +14,10 @@
 		"skipLibCheck": true,
 		"sourceMap": true
 	},
-	"include": ["src"]
+	"include": [
+		"src"
+	],
+	"exclude": [
+		"src/webview"
+	]
 }

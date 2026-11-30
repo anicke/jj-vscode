@@ -274,14 +274,25 @@
 				"title": "Discard Change",
 				"category": "jj",
 				"icon": "$(discard)"
+			},
+			{
+				"command": "jj.change.rebaseDirect",
+				"title": "Rebase",
+				"category": "jj"
 			}
 		],
 		"views": {
 			"scm": [
 				{
+					"type": "webview",
+					"id": "jj.graph",
+					"name": "jj Changes",
+					"when": "jj.hasRepository && config.jj.changesView != list"
+				},
+				{
 					"id": "jj.changes",
 					"name": "jj Changes",
-					"when": "jj.hasRepository"
+					"when": "jj.hasRepository && config.jj.changesView == list"
 				},
 				{
 					"id": "jj.operations",
@@ -402,6 +413,10 @@
 				},
 				{
 					"command": "jj.discardChange",
+					"when": "false"
+				},
+				{
+					"command": "jj.change.rebaseDirect",
 					"when": "false"
 				}
 			],
@@ -541,6 +556,31 @@
 					"command": "jj.git.push",
 					"group": "navigation@4",
 					"when": "view == jj.changes"
+				},
+				{
+					"command": "jj.undo",
+					"group": "navigation@1",
+					"when": "view == jj.graph"
+				},
+				{
+					"command": "jj.redo",
+					"group": "navigation@2",
+					"when": "view == jj.graph"
+				},
+				{
+					"command": "jj.git.fetch",
+					"group": "navigation@3",
+					"when": "view == jj.graph"
+				},
+				{
+					"command": "jj.git.push",
+					"group": "navigation@4",
+					"when": "view == jj.graph"
+				},
+				{
+					"command": "jj.changes.refresh",
+					"group": "navigation@5",
+					"when": "view == jj.graph"
 				}
 			],
 			"view/item/context": [
@@ -661,6 +701,73 @@
 					"command": "jj.discardChange",
 					"when": "originalResource =~ /^jj:/"
 				}
+			],
+			"webview/context": [
+				{
+					"command": "jj.change.new",
+					"group": "1_change@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change'"
+				},
+				{
+					"command": "jj.change.edit",
+					"group": "1_change@2",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && !wc"
+				},
+				{
+					"command": "jj.change.describe",
+					"group": "1_change@3",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+				},
+				{
+					"command": "jj.change.resolve",
+					"group": "2_rewrite@0",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && conflict"
+				},
+				{
+					"command": "jj.change.rebase",
+					"group": "2_rewrite@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+				},
+				{
+					"command": "jj.change.squash",
+					"group": "2_rewrite@2",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && singleParent"
+				},
+				{
+					"command": "jj.change.moveUp",
+					"group": "2_rewrite@3",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+				},
+				{
+					"command": "jj.change.moveDown",
+					"group": "2_rewrite@4",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && singleParent"
+				},
+				{
+					"command": "jj.change.abandon",
+					"group": "3_destructive@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+				},
+				{
+					"command": "jj.change.setBookmark",
+					"group": "4_bookmark@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && !root"
+				},
+				{
+					"command": "jj.change.deleteBookmark",
+					"group": "4_bookmark@2",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && bookmarked"
+				},
+				{
+					"command": "jj.change.push",
+					"group": "4_bookmark@3",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
+				},
+				{
+					"command": "jj.change.copyId",
+					"group": "9_copy@1",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change'"
+				}
 			]
 		},
 		"keybindings": [
@@ -697,6 +804,18 @@
 				"command": "jj.change.moveDown",
 				"key": "alt+down",
 				"when": "focusedView == jj.changes"
+			},
+			{
+				"command": "jj.undo",
+				"key": "ctrl+z",
+				"mac": "cmd+z",
+				"when": "focusedView == jj.graph"
+			},
+			{
+				"command": "jj.redo",
+				"key": "ctrl+shift+z",
+				"mac": "cmd+shift+z",
+				"when": "focusedView == jj.graph"
 			}
 		],
 		"configuration": {
@@ -759,6 +878,19 @@
 					"default": [],
 					"scope": "machine",
 					"markdownDescription": "Extra arguments for the `code` CLI that opens the merge editor during `jj resolve`. For VS Code installed from a tarball (where `chrome-sandbox` is not setuid root), use `[\"--no-sandbox\"]`."
+				},
+				"jj.changesView": {
+					"type": "string",
+					"enum": [
+						"graph",
+						"list"
+					],
+					"default": "graph",
+					"enumDescriptions": [
+						"A drawn commit graph with drag-and-drop rebase (webview).",
+						"A plain tree list (native tree view)."
+					],
+					"description": "How the jj Changes view is shown."
 				}
 			}
 		},
@@ -811,9 +943,9 @@
 		]
 	},
 	"scripts": {
-		"compile": "tsc -p ./ --noEmit && node esbuild.mjs",
+		"compile": "tsc -p ./ --noEmit && tsc -p tsconfig.webview.json --noEmit && node esbuild.mjs",
 		"watch": "node esbuild.mjs --watch",
-		"typecheck": "tsc -p ./ --noEmit",
+		"typecheck": "tsc -p ./ --noEmit && tsc -p tsconfig.webview.json --noEmit",
 		"test:backend": "node esbuild.mjs --test && node --test dist-test/*.test.js",
 		"test:integration": "tsc -p ./ --noEmit && node esbuild.mjs --integration && node dist-test/runTest.js",
 		"package": "node esbuild.mjs --production && vsce package --no-dependencies"

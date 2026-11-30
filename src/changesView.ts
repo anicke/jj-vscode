@@ -19,7 +19,8 @@ import { baseRev, toJjUri } from './uri';
 import { dispose } from './util';
 
 export class ChangeNode {
-	constructor(readonly repository: Repository, readonly commit: JjCommit) { }
+	/** `origin` tells commands which view's selection applies. */
+	constructor(readonly repository: Repository, readonly commit: JjCommit, readonly origin: 'list' | 'graph' = 'list') { }
 }
 
 export class ChangeFileNode {

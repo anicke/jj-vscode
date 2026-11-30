@@ -7,6 +7,7 @@ import { ChangesView } from './changesView';
 import { Askpass } from './askpass';
 import { CommandCenter, userDataDirFrom } from './commands';
 import { DescriptionEditor } from './descriptionEditor';
+import { GraphView } from './graphView';
 import { JjDecorationProvider } from './decorationProvider';
 import { JjFileSystemProvider } from './fileSystemProvider';
 import { Jj } from './jj';
@@ -17,6 +18,7 @@ import { OperationsView } from './operationsView';
 export interface TestApi {
 	model: Model;
 	changesView: ChangesView;
+	graphView: GraphView;
 	userDataDir: string | undefined;
 }
 
@@ -51,18 +53,20 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 	const model = new Model(jj, logger, context.workspaceState);
 	const changesView = new ChangesView(model);
 	const descriptionEditor = new DescriptionEditor(logger);
+	const graphView = new GraphView(model, context.extensionUri);
+	context.subscriptions.push(graphView);
 	context.subscriptions.push(descriptionEditor);
 	const userDataDir = userDataDirFrom(context.globalStorageUri);
 	logger.info(`User data dir: ${userDataDir ?? '(unknown; the merge editor uses the default VS Code instance)'}`);
 	context.subscriptions.push(
 		model,
 		changesView,
-		new CommandCenter(model, changesView, logger, userDataDir, descriptionEditor),
+		new CommandCenter(model, changesView, logger, userDataDir, descriptionEditor, graphView),
 		new JjFileSystemProvider(model),
 		new JjDecorationProvider(model),
 		new OperationsView(model),
 	);
-	return { model, changesView, userDataDir };
+	return { model, changesView, graphView, userDataDir };
 }
 
 export function deactivate(): void { }

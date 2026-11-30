@@ -11,6 +11,8 @@ import { commands, Disposable, env, QuickPickItem, QuickPickItemKind, Range, Sel
 import { JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
+import { GraphView } from './graphView';
+import type { RebaseOp } from './graph/layout';
 import { Model } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource, shortId } from './repository';
@@ -54,9 +56,12 @@ export class CommandCenter implements Disposable {
 		/** This VS Code's user data dir, so the `code` CLI talks to this instance (see mergeCli). */
 		private readonly userDataDir: string | undefined,
 		private readonly descriptionEditor: DescriptionEditor,
+		private readonly graphView: GraphView,
 	) {
 		this.disposables = Commands.map(({ commandId, method, options }) =>
 			commands.registerCommand(commandId, async (...args: any[]) => {
+				// Context menus in the graph webview pass their `data-vscode-context` object.
+				args = args.map(a => this.graphView.nodeFromContext(a) ?? a);
 				try {
 					if (options.repository) {
 						const repository = await this.resolveRepository(args[0]);
@@ -300,7 +305,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.change.new')
 	async newChange(node: ChangeNode): Promise<void> {
 		// With several changes selected this creates a merge of all of them.
-		const parents = this.changesView.selectionFor(node).map(n => ref(n.commit));
+		const parents = this.selectionFor(node).map(n => ref(n.commit));
 		await workspace.saveAll(false);
 		await this.mutate(node.repository, l10n.t('Creating new change…'), () => node.repository.jj.new(parents));
 	}
@@ -313,7 +318,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.abandon')
 	async abandonChange(node: ChangeNode): Promise<void> {
-		const nodes = this.changesView.selectionFor(node).filter(n => !n.commit.immutable);
+		const nodes = this.selectionFor(node).filter(n => !n.commit.immutable);
 		if (nodes.length === 0) {
 			return;
 		}
@@ -376,6 +381,23 @@ export class CommandCenter implements Disposable {
 		}
 	}
 
+	/** From the graph: the drop already says exactly which rebase, so no picker. */
+	@command('jj.change.rebaseDirect')
+	async rebaseDirect(repository: Repository, op: RebaseOp): Promise<void> {
+		const commit = (id: string) => repository.log.find(c => c.commitId === id);
+		const sources = op.sources.map(commit).filter((c): c is JjCommit => !!c);
+		const target = commit(op.target);
+		if (sources.length === 0 || !target) {
+			return;
+		}
+		const immutable = sources.find(s => s.immutable);
+		if (immutable) {
+			window.showWarningMessage(l10n.t('{0} is immutable and cannot be rebased.', shortId(immutable.changeId)));
+			return;
+		}
+		await this.rebase(repository, sources, op.mode, op.placement, target);
+	}
+
 	/** Drag-and-drop target: show the rebase choices for dropping `sources` on `target`. */
 	@command('jj.change.rebaseOnto')
 	async rebaseOnto(sources: ChangeNode[], target: ChangeNode): Promise<void> {
@@ -385,7 +407,7 @@ export class CommandCenter implements Disposable {
 	/** Context menu: pick a destination, then a rebase mode. */
 	@command('jj.change.rebase')
 	async rebaseChange(node: ChangeNode): Promise<void> {
-		const sources = this.changesView.selectionFor(node).map(n => n.commit);
+		const sources = this.selectionFor(node).map(n => n.commit);
 		const repository = node.repository;
 		const sourceIds = new Set(sources.map(s => s.commitId));
 		type Pick = QuickPickItem & { commit?: JjCommit; revset?: boolean };
@@ -533,7 +555,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.push')
 	async pushChange(node: ChangeNode): Promise<void> {
-		const commits = this.changesView.selectionFor(node).map(n => n.commit);
+		const commits = this.selectionFor(node).map(n => n.commit);
 		// Push existing bookmarks as they are; give bookmark-less changes a push-<id> bookmark.
 		const bookmarks = commits.flatMap(c => c.bookmarks);
 		const changes = commits.filter(c => c.bookmarks.length === 0).map(ref);
@@ -735,6 +757,11 @@ export class CommandCenter implements Disposable {
 	}
 
 	// --- Helpers ------------------------------------------------------------------------------
+
+	/** The changes a command applies to: the selection of the view `node` came from. */
+	private selectionFor(node: ChangeNode): ChangeNode[] {
+		return node.origin === 'graph' ? this.graphView.selectionFor(node) : this.changesView.selectionFor(node);
+	}
 
 	/**
 	 * Run a mutating jj command, then refresh. If `doneMessage` is given, show it with an Undo

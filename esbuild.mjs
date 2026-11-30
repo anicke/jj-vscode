@@ -41,12 +41,27 @@ const options = test
 		minify: production,
 	};
 
-if (integration) {
-	await Promise.all([esbuild.build(options), ...integrationOptions.map(o => esbuild.build(o))]);
+/** The graph webview: browser bundle, CSS inlined as text. */
+const webviewOptions = {
+	entryPoints: ['src/webview/graph.ts'],
+	outfile: 'dist/webview/graph.js',
+	bundle: true,
+	platform: 'browser',
+	format: 'iife',
+	target: 'es2022',
+	loader: { '.css': 'text' },
+	sourcemap: !production,
+	minify: production,
+};
+
+if (test) {
+	await esbuild.build(options);
+} else if (integration) {
+	await Promise.all([esbuild.build(options), esbuild.build(webviewOptions), ...integrationOptions.map(o => esbuild.build(o))]);
 } else if (watch) {
-	const ctx = await esbuild.context(options);
-	await ctx.watch();
+	const contexts = await Promise.all([esbuild.context(options), esbuild.context(webviewOptions)]);
+	await Promise.all(contexts.map(c => c.watch()));
 	console.log('[esbuild] watching…');
 } else {
-	await esbuild.build(options);
+	await Promise.all([esbuild.build(options), esbuild.build(webviewOptions)]);
 }

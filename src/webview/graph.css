@@ -1,0 +1,146 @@
+:root {
+	--row-h: 22px;
+	--lane-w: 14px;
+	--lane-0: var(--vscode-charts-blue);
+	--lane-1: var(--vscode-charts-green);
+	--lane-2: var(--vscode-charts-purple);
+	--lane-3: var(--vscode-charts-orange);
+	--lane-4: var(--vscode-charts-yellow);
+	--lane-5: var(--vscode-charts-red);
+	--lane-6: var(--vscode-terminal-ansiCyan);
+	--lane-7: var(--vscode-terminal-ansiMagenta);
+}
+
+body {
+	margin: 0;
+	padding: 0;
+	font-family: var(--vscode-font-family);
+	font-size: var(--vscode-font-size);
+	color: var(--vscode-foreground);
+	user-select: none;
+	overflow-x: hidden;
+}
+
+header {
+	display: flex;
+	gap: 6px;
+	align-items: center;
+	padding: 2px 8px;
+	color: var(--vscode-descriptionForeground);
+}
+header select {
+	background: var(--vscode-dropdown-background);
+	color: var(--vscode-dropdown-foreground);
+	border: 1px solid var(--vscode-dropdown-border);
+	font: inherit;
+}
+
+#rows { position: relative; outline: none; }
+
+.row {
+	display: flex;
+	align-items: center;
+	height: var(--row-h);
+	padding-right: 8px;
+	white-space: nowrap;
+	cursor: default;
+	position: relative;
+}
+.row:hover { background: var(--vscode-list-hoverBackground); }
+.row.selected { background: var(--vscode-list-inactiveSelectionBackground); color: var(--vscode-list-inactiveSelectionForeground); }
+#rows:focus .row.selected { background: var(--vscode-list-activeSelectionBackground); color: var(--vscode-list-activeSelectionForeground); }
+#rows:focus .row.focused { outline: 1px solid var(--vscode-list-focusOutline); outline-offset: -1px; }
+.row.highlight { animation: flash 1.6s ease-out; }
+@keyframes flash { from { background: var(--vscode-editor-findMatchHighlightBackground); } to { background: transparent; } }
+
+.row svg.graph { flex: none; }
+.row .twisty {
+	flex: none;
+	width: 14px;
+	text-align: center;
+	color: var(--vscode-icon-foreground);
+	opacity: 0.8;
+}
+.row .twisty.leaf { visibility: hidden; }
+.row .id { font-family: var(--vscode-editor-font-family); margin-right: 6px; }
+.row .id b { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); font-weight: 600; }
+.row .id span { opacity: 0.55; }
+.row.immutable .id b { color: var(--vscode-descriptionForeground); }
+.row .desc { overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
+.row .desc.none { font-style: italic; opacity: 0.6; }
+.row .meta { flex: none; margin-left: 8px; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+.row.wc .desc { font-weight: 600; }
+
+.pill {
+	flex: none;
+	margin-right: 4px;
+	padding: 0 5px;
+	border-radius: 9px;
+	font-size: 0.85em;
+	line-height: 15px;
+	background: var(--vscode-badge-background);
+	color: var(--vscode-badge-foreground);
+}
+.pill.remote { background: transparent; border: 1px solid var(--vscode-badge-background); color: var(--vscode-descriptionForeground); }
+.pill.warn { background: var(--vscode-inputValidation-errorBackground, var(--vscode-charts-red)); color: var(--vscode-foreground); }
+
+.file { padding-left: 4px; color: var(--vscode-foreground); }
+.file .status { flex: none; width: 14px; text-align: center; font-weight: 600; margin-right: 4px; }
+.file .status.M { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
+.file .status.A { color: var(--vscode-gitDecoration-addedResourceForeground); }
+.file .status.D { color: var(--vscode-gitDecoration-deletedResourceForeground); }
+.file .status.R, .file .status.C { color: var(--vscode-gitDecoration-renamedResourceForeground); }
+.file .status.conflict { color: var(--vscode-gitDecoration-conflictingResourceForeground); }
+.file .dir { margin-left: 6px; color: var(--vscode-descriptionForeground); font-size: 0.9em; overflow: hidden; text-overflow: ellipsis; }
+
+/* Drag and drop */
+.row.dragging { opacity: 0.45; }
+.row.drop-onto { outline: 2px solid var(--vscode-focusBorder); outline-offset: -2px; }
+.row.drop-after::before, .row.drop-before::after {
+	content: '';
+	position: absolute;
+	left: 0; right: 0;
+	height: 2px;
+	background: var(--vscode-focusBorder);
+	pointer-events: none;
+}
+.row.drop-after::before { top: -1px; }
+.row.drop-before::after { bottom: -1px; }
+
+#drop-label {
+	position: fixed;
+	z-index: 10;
+	pointer-events: none;
+	padding: 2px 6px;
+	border-radius: 3px;
+	font-family: var(--vscode-editor-font-family);
+	font-size: 0.9em;
+	background: var(--vscode-editorHoverWidget-background);
+	color: var(--vscode-editorHoverWidget-foreground);
+	border: 1px solid var(--vscode-editorHoverWidget-border);
+	display: none;
+}
+
+#preview {
+	position: fixed;
+	left: 0; right: 0; bottom: 0;
+	max-height: 45%;
+	overflow-y: auto;
+	z-index: 5;
+	background: var(--vscode-sideBar-background, var(--vscode-editor-background));
+	border-top: 2px solid var(--vscode-focusBorder);
+	box-shadow: 0 -4px 8px var(--vscode-widget-shadow);
+	display: none;
+	pointer-events: none;
+}
+#preview .title { padding: 2px 8px; color: var(--vscode-descriptionForeground); font-size: 0.9em; }
+#preview .row.moved { background: var(--vscode-diffEditor-insertedTextBackground); }
+
+.hint { padding: 8px; color: var(--vscode-descriptionForeground); }
+
+svg .node-wc { fill: var(--vscode-editor-background); stroke-width: 2.5; }
+svg .node-empty { fill: var(--vscode-editor-background); stroke-width: 1.5; }
+svg .node-immutable { stroke-width: 1.5; }
+svg .conflict-mark { stroke: var(--vscode-charts-red); stroke-width: 1.8; }
+svg path, svg line { fill: none; stroke-width: 1.6; }
+svg .stub { stroke-dasharray: 2 2; }

@@ -22,20 +22,21 @@ on Linux, macOS and Windows (integration tests on Linux).
   touched. **Discard Selected Line Changes** reverts lines in the editor to the parent's
   version (a normal editor edit, so Ctrl+Z works).
 - Explorer decorations (M/A/D/R/C/!).
-- **jj Changes view**: `jj log` (your `revsets.log`, or `jj.log.revset`) as a list; each
-  change expands to its files with diffs. Icons mark @, immutable, merges and conflicts.
-  - **Drag and drop changes onto another change to rebase.** The drop opens a picker of
-    rebase modes (move with descendants / only this change / whole branch / insert
-    after / insert before), each showing the exact `jj rebase` command.
-  - Alt+↑ / Alt+↓ reorders a change within a linear stack.
-  - Describe… opens the full multi-line description in an editor tab (save to apply; `JJ:`
-    lines are ignored, as in jj's own template).
-  - Context menu: New on top (multi-select = merge), Edit, Describe, Rebase onto… (with
-    revset input), Squash into parent, Abandon, Copy change ID.
-  - After a rebase, a notification reports new conflicts and offers Undo.
-  - Bookmarks: Set Bookmark… (create or move; confirms before moving backwards/sideways),
-    Delete Bookmark…; out-of-sync bookmarks show as `main*`, remote ones as `main@origin`.
-  - Push a change: pushes its bookmarks, or creates `push-<change id>` for it.
+- **jj Changes view**: `jj log` (your `revsets.log`, or `jj.log.revset`) drawn as a graph
+  (lanes, merges, forks; ◆ immutable, ◉ @, ✕ conflict), with bookmarks, remote bookmarks and
+  conflict/divergent badges. Changes expand to their files; click a file for its diff.
+  - **Drag and drop to rebase**: drop *on* a change to rebase onto it, *above* it to insert
+    after it, *below* it to insert before it. No modifier moves the change with its
+    descendants (`-s`), **Alt** moves only that change (`-r`), **Shift** the whole branch
+    (`-b`). While dragging, the exact `jj rebase` command follows the cursor and a preview
+    panel shows the predicted graph (the prediction is tested against real jj).
+  - Multi-select with Ctrl/Shift-click; drag several at once.
+  - Keyboard: ↑/↓, Enter/→/← to expand, **Alt+↑/↓** to reorder within a stack, Ctrl+Z / Ctrl+Shift+Z.
+  - Right-click: New on top (multi-select = merge), Edit, Describe… (full multi-line
+    description in an editor tab), Rebase onto…, Squash into parent, Move up/down, Abandon,
+    Resolve Conflicts…, Set/Delete Bookmark, Push, Copy change ID.
+  - After a rebase, moved changes flash, and a notification reports new conflicts with Undo.
+  - `"jj.changesView": "list"` switches to a plain tree list instead.
 - **Fetch / Push** (SCM and Changes view title bars): `jj git fetch`; push always runs
   `jj git push --dry-run` first and shows exactly what will move (and whether it is a force
   push) before asking.
@@ -75,7 +76,9 @@ Press F5 in VS Code ("Run Extension") to launch an Extension Development Host.
 | File | Role | Upstream origin (microsoft/vscode `extensions/git`) |
 |---|---|---|
 | `src/jj.ts` | jj CLI runner, JSON templates, serialized command queue | role of `git.ts`, new code |
-| `src/changesView.ts` | jj Changes tree + drag-and-drop rebase | new |
+| `src/graph/layout.ts` | graph lanes + rebase preview (pure, shared with the webview) | new |
+| `src/graphView.ts`, `src/webview/*` | graph webview (SVG) with drag-and-drop rebase | new |
+| `src/changesView.ts` | list variant of jj Changes (tree view) | new |
 | `src/lineDiff.ts` | line diff in VS Code's LineChange shape (jsdiff) | new |
 | `src/staging.ts` | apply/intersect line changes | vendored subset of `staging.ts` |
 | `src/undoStack.ts` | undo/redo rebuilt from the op log | new |
@@ -95,6 +98,4 @@ Vendored from upstream commit `4bff655fd34eef3155dacc0a0a91a07d77b3b738`.
 
 - Undoing an action that changed @'s tree, *after* further edits, asks to drop those edits
   instead of 3-way merging them.
-- Changes view is a flat list with a "↳ parent" hint, not a drawn graph; drops are on rows
-  only (no between-row drop zones). A webview graph can replace it.
 - SSH askpass is wired the same way as HTTPS but only the HTTPS path has an automated test.

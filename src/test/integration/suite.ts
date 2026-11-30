@@ -224,6 +224,46 @@ test('quick diff base for a merge working copy is the merged parents tree', asyn
 	assert.ok(resource.diffUris.left, 'diff has a base for a merge');
 });
 
+test('graph view: state, a drop (rebase message), and webview context-menu commands', async ({ model, graphView }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	await jj.new();
+	for (const name of ['g1', 'g2', 'g3']) {
+		fs.writeFileSync(path.join(repository.root, `${name}.txt`), name);
+		await jj.commit(name);
+	}
+	await repository.refresh();
+	const find = (d: string) => repository.log.find(c => c.description === `${d}\n`)!;
+	const order = () => repository.log.filter(c => /^g\d\n$/.test(c.description)).map(c => c.description.trim());
+	assert.deepEqual(order(), ['g3', 'g2', 'g1']);
+
+	// The state the webview renders.
+	const state = graphView.buildState();
+	assert.equal(state.type, 'state');
+	if (state.type === 'state') {
+		assert.ok(state.commits.some(c => c.wc), 'working copy present');
+		assert.ok(state.commits.find(c => c.root)?.immutable, 'root is immutable');
+		assert.ok(state.commits.every(c => c.parents.every(p => typeof p === 'string')));
+	}
+
+	// Dropping g1 just above g3 with Alt (= insert after g3, only this change).
+	await graphView.handleMessage({ type: 'rebase', op: { mode: 'revision', sources: [find('g1').commitId], placement: 'after', target: find('g3').commitId } });
+	await waitFor('g1 moved to the top', () => order().join() === 'g1,g3,g2');
+
+	// Context-menu commands from the webview receive its data-vscode-context object.
+	const g2 = find('g2');
+	await commands.executeCommand('jj.change.new', { webviewSection: 'change', repoRoot: repository.root, commitId: g2.commitId });
+	await waitFor('new change on g2', () => repository.workingCopy?.parents[0] === g2.commitId);
+	await commands.executeCommand('jj.undo', repository.sourceControl);
+	await commands.executeCommand('jj.undo', repository.sourceControl);
+	await waitFor('undo the new and the rebase', () => order().join() === 'g3,g2,g1');
+});
+
+test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
+	await commands.executeCommand('jj.graph.focus');
+	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);
+});
+
 export async function run(): Promise<void> {
 	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('jj-vscode.jj-vscode'));
 	const api = await extension.activate();

@@ -1,6 +1,7 @@
 **
 !dist/main.js
 !dist/askpass-main.js
+!dist/webview/graph.js
 !package.json
 !README.md
 !LICENSE
