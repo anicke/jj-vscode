@@ -1264,12 +1264,12 @@
 		"package": "node esbuild.mjs --production && vsce package --no-dependencies"
 	},
 	"devDependencies": {
-		"@types/node": "^22.0.0",
-		"@types/vscode": "~1.100.0",
+		"@types/node": "^26.6.11",
+		"@types/vscode": "~1.146.0",
 		"@vscode/test-electron": "^3.1.0",
 		"@vscode/vsce": "^4.1.1",
-		"esbuild": "^0.25.0",
-		"typescript": "^5.8.0"
+		"esbuild": "^0.28.2",
+		"typescript": "^7.0.2"
 	},
 	"dependencies": {
 		"diff": "^9.0.0"
