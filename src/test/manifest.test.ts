@@ -35,6 +35,8 @@ test('Alt+J chords: one action per chord, all guarded by jj.hasRepository', () =
 	assert.equal(byKey['alt+j shift+s'], 'jj.moveSelectedToParent');
 	assert.equal(byKey['alt+j g'], 'jj.focusChanges');
 	assert.equal(byKey['alt+j o'], 'jj.focusOperations');
+	assert.equal(byKey['alt+j t'], 'jj.split');
+	assert.equal(byKey['alt+j shift+t'], 'jj.splitSelectedLines');
 });
 
 test('README documents every setting', () => {

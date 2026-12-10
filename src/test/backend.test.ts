@@ -440,6 +440,56 @@ test('squashFileContent moves exactly the given content into the parent', async 
 	assert.equal((await repo.show((await repo.getCommits('@-'))[0].commitId, path.join('sub', 'new.txt')))?.toString(), 'new\n');
 });
 
+test('splitFiles moves whole files into a new change before the original', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'a.txt', 'a\n');
+	write(root, 'b.txt', 'b\n');
+	write(root, 'c.txt', 'c\n');
+	await repo.describe('@', 'three files');
+	const before = await repo.getWorkingCopy();
+
+	await repo.splitFiles('@', ['a.txt', 'c.txt'], 'a and c');
+	const wc = await repo.getWorkingCopy();
+	const [first] = await repo.getCommits('@-');
+	// jj's rule: the selected part keeps the change id; the rest (still @) gets a new one.
+	assert.equal(first.changeId, before.changeId);
+	assert.notEqual(wc.changeId, before.changeId);
+	assert.equal(wc.description, 'three files\n');
+	assert.equal(first.description, 'a and c\n');
+	assert.deepEqual((await repo.getChanges(first.commitId)).map(c => c.path).sort(), ['a.txt', 'c.txt']);
+	assert.deepEqual((await repo.getChanges(wc.commitId)).map(c => c.path), ['b.txt']);
+});
+
+test('splitFileContent splits part of a file, in @ or in an earlier change', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', '1\n2\n3\n4\n5\n');
+	await repo.commit('base');
+	write(root, 'f.txt', '1\nTWO\n3\n4\nFIVE\n');
+	write(root, 'g.txt', 'g\n');
+	await repo.describe('@', 'mixed');
+	await repo.commit('mixed');
+	const [mixed] = await repo.getCommits('@-');
+
+	// Not @: split the TWO line (and nothing of g.txt) out of `mixed`.
+	await repo.splitFileContent(mixed.commitId, 'f.txt', '1\nTWO\n3\n4\n5\n', 'the TWO fix');
+	const [first] = await repo.getCommits(mixed.changeId); // the selected part keeps the change id
+	const [rest] = await repo.getCommits(`children(${first.commitId}) & description(exact:"mixed\\n")`);
+	assert.equal(first.description, 'the TWO fix\n');
+	assert.equal(rest.description, 'mixed\n', 'the original keeps its description');
+	assert.equal((await repo.show(first.commitId, 'f.txt'))?.toString(), '1\nTWO\n3\n4\n5\n');
+	assert.equal(await repo.show(first.commitId, 'g.txt'), undefined, 'other files stay');
+	assert.equal((await repo.show(rest.commitId, 'f.txt'))?.toString(), '1\nTWO\n3\n4\nFIVE\n', 'the original ends as before');
+	assert.equal(read(root, 'f.txt'), '1\nTWO\n3\n4\nFIVE\n', 'files on disk unchanged');
+
+	// @ itself: the files on disk stay as they are.
+	write(root, 'f.txt', '1\nTWO\nTHREE\n4\nFIVE\nSIX\n');
+	await repo.splitFileContent('@', 'f.txt', '1\nTWO\n3\n4\nFIVE\nSIX\n', 'six');
+	const [six] = await repo.getCommits('@-');
+	assert.equal(six.description, 'six\n');
+	assert.equal((await repo.show(six.commitId, 'f.txt'))?.toString(), '1\nTWO\n3\n4\nFIVE\nSIX\n');
+	assert.equal(read(root, 'f.txt'), '1\nTWO\nTHREE\n4\nFIVE\nSIX\n');
+});
+
 // --- Smaller gaps -----------------------------------------------------------------------------
 
 test('a command that needs an editor fails fast instead of hanging (all platforms)', async () => {

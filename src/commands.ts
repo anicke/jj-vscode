@@ -18,9 +18,10 @@ import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
-import { baseRev, toJjUri } from './uri';
+import { baseRev, fromJjUri, isJjUri, PARENTS_PREFIX, toJjUri } from './uri';
 import { mergeCli } from './codeCli';
 import { firstLine, relativePath, shortId } from './util';
+import { statusLetter } from './status';
 
 interface CommandOptions {
 	/** Resolve the repository from the arguments (SourceControl, Resource, or a quick pick). */
@@ -185,8 +186,7 @@ export class CommandCenter implements Disposable {
 			return this.diffWorkingCopy(repository);
 		}
 		const changes = await repository.jj.getChanges(commit.commitId);
-		await this.openChanges(repository, `${shortId(commit.changeId)}: ${changeTitle(commit)}`,
-			changes, baseRev(commit), commit.commitId);
+		await this.openChanges(repository, changeDiffTitle(commit), changes, baseRev(commit), commit.commitId);
 	}
 
 	/**
@@ -1002,6 +1002,145 @@ export class CommandCenter implements Disposable {
 		}
 	}
 
+	// --- Split ---------------------------------------------------------------------------------
+	// `jj split`: what you select moves into a new change placed before the rest. jj keeps the
+	// change id on that new (selected) part; the rest gets a new id and keeps the description.
+
+	/** Alt+J T: split whole files out of @. */
+	@command('jj.split', { repository: true })
+	async split(repository: Repository): Promise<void> {
+		if (repository.workingCopy) {
+			await this.splitFiles(repository, repository.workingCopy);
+		}
+	}
+
+	/** Graph / list: split whole files out of any mutable change. */
+	@command('jj.change.split')
+	async splitChange(node: ChangeNode): Promise<void> {
+		await this.splitFiles(node.repository, node.commit);
+	}
+
+	private async splitFiles(repository: Repository, commit: JjCommit): Promise<void> {
+		if (!this.splittable(commit)) {
+			return;
+		}
+		const changes = await repository.jj.getChanges(commit.commitId);
+		if (changes.length < 2) {
+			window.showInformationMessage(changes.length === 0
+				? l10n.t('{0} has no changes to split.', shortId(commit.changeId))
+				: l10n.t('{0} changes a single file: select lines in its diff and use Split Selected Lines.', shortId(commit.changeId)));
+			return;
+		}
+		type Pick = QuickPickItem & { paths: string[] };
+		const picks = await window.showQuickPick<Pick>(changes.map(c => {
+			const dir = path.dirname(c.path);
+			return {
+				label: `${statusLetter(c)}  ${path.basename(c.path)}`,
+				description: dir === '.' ? undefined : dir,
+				paths: c.source !== c.path ? [c.source, c.path] : [c.path],
+			};
+		}), { canPickMany: true, placeHolder: l10n.t('Files to move into a new change before {0}: {1}', shortId(commit.changeId), changeTitle(commit)) });
+		if (!picks?.length) {
+			return;
+		}
+		if (picks.length === changes.length) {
+			window.showInformationMessage(l10n.t('Leave at least one file: the files you pick move into the new change, the rest stays.'));
+			return;
+		}
+		const message = await this.splitDescription(picks.length === 1 ? path.basename(picks[0].paths.at(-1)!) : l10n.t('{0} files', picks.length));
+		if (message === undefined) {
+			return;
+		}
+		await this.mutate(repository, l10n.t('Splitting…'),
+			() => repository.jj.splitFiles(ref(commit), picks.flatMap(p => p.paths), message),
+			l10n.t('Split {0} file(s) out of {1} into a new change.', picks.length, shortId(commit.changeId)));
+	}
+
+	/**
+	 * Alt+J Shift+T: split the selected lines into a new change. In a file of @, or in the right
+	 * side of any change's diff (graph double-click), so any mutable change can be split by lines.
+	 */
+	@command('jj.splitSelectedLines')
+	async splitSelectedLines(uri?: Uri): Promise<void> {
+		const editor = uri ? window.visibleTextEditors.find(e => e.document.uri.toString() === uri.toString()) : window.activeTextEditor;
+		if (!editor || (editor.document.uri.scheme !== 'file' && !isJjUri(editor.document.uri))) {
+			return;
+		}
+		if (editor.document.isDirty) {
+			await editor.document.save(); // jj splits the file on disk
+		}
+		const target = await this.splitTarget(editor.document.uri);
+		if (!target || !this.splittable(target.commit)) {
+			return;
+		}
+		const { repository, commit, file } = target;
+		const doc = editor.document;
+		const original = await workspace.openTextDocument(toJjUri(file, baseRev(commit)));
+		const lines = toLineRanges(editor.selections, doc);
+		const selected = computeLineChanges(original.getText(), doc.getText())
+			.map(change => lines.reduce<LineChange | null>((found, range) => found || intersectDiffWithRange(doc, change, range), null))
+			.filter((c): c is LineChange => !!c);
+		if (selected.length === 0) {
+			window.showInformationMessage(l10n.t('The selection does not contain any changes.'));
+			return;
+		}
+		const count = selected.reduce((n, c) => n + Math.max(c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1, 1), 0);
+		const message = await this.splitDescription(l10n.t('{0} line(s) of {1}', count, path.basename(file.fsPath)));
+		if (message === undefined) {
+			return;
+		}
+		const rel = relativePath(repository.root, file.fsPath);
+		await this.mutate(repository, l10n.t('Splitting…'),
+			() => repository.jj.splitFileContent(ref(commit), rel, applyLineChanges(original, doc, selected), message),
+			l10n.t('Split {0} line(s) of {1} out of {2} into a new change.', count, path.basename(rel), shortId(commit.changeId)));
+
+		// A diff tab of a specific commit now shows the old version: show the rest instead (the
+		// child of the new part). Tabs of @ and @- use symbolic revisions and follow by themselves.
+		if (isJjUri(doc.uri) && !fromJjUri(doc.uri).rev.startsWith('@')) {
+			const [rest] = await repository.jj.getCommits(`children(${ref(commit)})`);
+			if (rest) {
+				const stale = window.tabGroups.all.flatMap(g => g.tabs).filter(t => t.label === changeDiffTitle(commit));
+				await window.tabGroups.close(stale);
+				await this.openChanges(repository, changeDiffTitle(rest), await repository.jj.getChanges(rest.commitId), baseRev(rest), rest.commitId);
+			}
+		}
+	}
+
+	/** The change and file an editor shows: @ for a file on disk; the right side of a jj: diff. */
+	private async splitTarget(uri: Uri): Promise<{ repository: Repository; commit: JjCommit; file: Uri } | undefined> {
+		if (uri.scheme === 'file') {
+			const repository = this.model.getRepository(uri);
+			return repository?.workingCopy && { repository, commit: repository.workingCopy, file: uri };
+		}
+		const { path: fsPath, rev } = fromJjUri(uri);
+		const repository = this.model.getRepository(fsPath);
+		if (!repository) {
+			return undefined;
+		}
+		if (rev.startsWith(PARENTS_PREFIX)) {
+			window.showInformationMessage(l10n.t('Select lines on the right side of the diff: that is the change being split.'));
+			return undefined;
+		}
+		const [commit] = await repository.jj.getCommits(rev);
+		return commit && { repository, commit, file: Uri.file(fsPath) };
+	}
+
+	private splittable(commit: JjCommit): boolean {
+		if (commit.immutable) {
+			window.showWarningMessage(l10n.t('{0} is immutable and cannot be split.', shortId(commit.changeId)));
+		}
+		return !commit.immutable;
+	}
+
+	/** The new change's description; undefined if cancelled. Empty is allowed (no description). */
+	private splitDescription(what: string): Thenable<string | undefined> {
+		return window.showInputBox({
+			prompt: l10n.t('Description for the new change with {0} (it goes before the rest)', what),
+			placeHolder: l10n.t('(no description)'),
+			ignoreFocusOut: true,
+		});
+	}
+
 	@command('jj.discardSelectedRanges')
 	async discardSelectedRanges(uri?: Uri): Promise<void> {
 		const editor = this.textEditorFor(uri);
@@ -1213,6 +1352,11 @@ function paths(repository: Repository, resources: Resource[]): string[] {
 
 
 /** A change's first description line, or a placeholder. */
+/** Title of a change's whole-diff tab (graph double-click). */
+function changeDiffTitle(commit: JjCommit): string {
+	return `${shortId(commit.changeId)}: ${changeTitle(commit)}`;
+}
+
 function changeTitle(commit: JjCommit): string {
 	return firstLine(commit.description) || l10n.t('(no description set)');
 }

@@ -13,7 +13,7 @@ import { commands, extensions, Range, Selection, Uri, window, workspace, Workspa
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
 import { Resource } from '../../repository';
-import { toJjUri } from '../../uri';
+import { fromJjUri, toJjUri } from '../../uri';
 
 async function waitFor<T>(what: string, fn: () => T | undefined | false, timeoutMs = 15000): Promise<T> {
 	const start = Date.now();
@@ -441,6 +441,61 @@ test('squash workflow: Alt+J V shows all of @; move lines from inside it; views 
 	await graphView.handleMessage({ type: 'showDiff', id: parent.commitId });
 	await waitFor('change diff tab', () => tabs().find(t => t.label.startsWith(parent.changeId.slice(0, 8))));
 	await commands.executeCommand('workbench.action.closeAllEditors');
+});
+
+test('split: selected lines out of an earlier change (from its diff tab), then whole files out of @', async ({ model, graphView }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'split.txt');
+	const other = path.join(repository.root, 'split2.txt');
+	await jj.new();
+	fs.writeFileSync(file, '1\n2\n3\n4\n5\n');
+	await jj.commit('split base');
+	fs.writeFileSync(file, '1\nTWO\n3\n4\nFIVE\n');
+	fs.writeFileSync(other, 'other\n');
+	await jj.commit('split me');
+	await repository.refresh();
+	const [target] = await jj.getCommits('@-');
+	const tabs = () => window.tabGroups.all.flatMap(g => g.tabs);
+
+	const originalInput = window.showInputBox;
+	const originalPick = window.showQuickPick;
+	(window as { showInputBox: unknown }).showInputBox = async () => 'the TWO line';
+	try {
+		// Graph double-click → that change's diff; its right side is the change itself (jj: URI).
+		await graphView.handleMessage({ type: 'showDiff', id: target.commitId });
+		const editor = await waitFor('right side of split.txt in the change diff', () => window.visibleTextEditors.find(e =>
+			e.document.uri.scheme === 'jj' && fromJjUri(e.document.uri).rev === target.commitId && fromJjUri(e.document.uri).path === file), 10000);
+		editor.selections = [new Selection(1, 0, 1, 0)]; // TWO
+		await commands.executeCommand('jj.splitSelectedLines', editor.document.uri);
+
+		const [first] = await jj.getCommits(target.changeId); // jj: the selected part keeps the change id
+		assert.equal(first.description, 'the TWO line\n');
+		assert.equal((await jj.show(first.commitId, 'split.txt'))?.toString(), '1\nTWO\n3\n4\n5\n');
+		const [rest] = await jj.getCommits(`children(${first.commitId})`);
+		assert.equal(rest.description, 'split me\n');
+		assert.deepEqual((await jj.getChanges(rest.commitId)).map(c => c.path).sort(), ['split.txt', 'split2.txt']);
+		// The stale tab of the old commit is replaced by one for the rest.
+		await waitFor('diff tab of the rest', () => tabs().find(t => t.label.startsWith(rest.changeId.slice(0, 8))), 10000);
+		assert.ok(!tabs().some(t => t.label.startsWith(`${target.changeId.slice(0, 8)}: split me`)), 'old tab closed');
+		await commands.executeCommand('workbench.action.closeAllEditors');
+
+		// Alt+J T: whole files out of @.
+		fs.writeFileSync(path.join(repository.root, 'wc-a.txt'), 'a\n');
+		fs.writeFileSync(path.join(repository.root, 'wc-b.txt'), 'b\n');
+		await repository.refresh();
+		(window as { showQuickPick: unknown }).showQuickPick = async (items: readonly vscode.QuickPickItem[]) =>
+			items.filter(i => i.label.endsWith('wc-a.txt'));
+		(window as { showInputBox: unknown }).showInputBox = async () => 'just a';
+		await commands.executeCommand('jj.split');
+		const [a] = await jj.getCommits('@-');
+		assert.equal(a.description, 'just a\n');
+		assert.deepEqual((await jj.getChanges(a.commitId)).map(c => c.path), ['wc-a.txt']);
+		assert.deepEqual((await jj.getChanges((await jj.getWorkingCopy()).commitId)).map(c => c.path), ['wc-b.txt']);
+	} finally {
+		(window as { showInputBox: unknown }).showInputBox = originalInput;
+		(window as { showQuickPick: unknown }).showQuickPick = originalPick;
+	}
 });
 
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {

@@ -33,8 +33,8 @@ macOS job per run never got a runner and was cancelled after 15 minutes.
 
 ## Releasing
 
-1. Set `version` in `package.json` and rename CHANGELOG.md's `## X.Y.Z (unreleased)` heading
-   to `## X.Y.Z`.
+1. Set `version` in `package.json` and rename CHANGELOG.md's `## Unreleased` heading to
+   `## X.Y.Z`.
 2. Push that to main, then tag it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 
 The Release workflow refuses a tag that doesn't match the version or the changelog, runs the

@@ -715,11 +715,38 @@ export class JjRepository {
 	/**
 	 * Make `relPath` in `into` have exactly `content`, taking the difference from `from`
 	 * (normally @ → @-), via `jj squash -i` with a diff-editor tool defined on the command line.
-	 * The tool is a tiny Node script run with this process's own runtime (VS Code's Electron in
-	 * the extension host, hence ELECTRON_RUN_AS_NODE). @'s tree and the files on disk are not
-	 * changed: the moved lines simply stop being part of @'s diff.
+	 * @'s tree and the files on disk are not changed: the moved lines simply stop being part of
+	 * @'s diff.
 	 */
 	async squashFileContent(from: string, into: string, relPath: string, content: string | Uint8Array): Promise<void> {
+		await this.withFileContentTool(relPath, content, ['squash', '--interactive', '--keep-emptied', '--use-destination-message',
+			'--from', rev(from), '--into', rev(into)]);
+	}
+
+	/**
+	 * `jj split`: the whole files `paths` move into a new change with `message`, inserted before
+	 * `revision` (as its parent); everything else stays in `revision`.
+	 */
+	async splitFiles(revision: string, paths: string[], message: string): Promise<void> {
+		await this.exec(['split', '-r', rev(revision), '-m', message, '--', ...paths.map(fileset)]);
+	}
+
+	/**
+	 * `jj split` of part of one file: the new change (before `revision`, described `message`)
+	 * gets `relPath` as `content`, normally the base version plus the selected lines; the rest of
+	 * the file and every other file stay in `revision`. Files on disk are not changed.
+	 */
+	async splitFileContent(revision: string, relPath: string, content: string | Uint8Array, message: string): Promise<void> {
+		await this.withFileContentTool(relPath, content, ['split', '--interactive', '-r', rev(revision), '-m', message]);
+	}
+
+	/**
+	 * Run an interactive jj command (`args`, limited to `relPath`) with a diff-editor tool that
+	 * sets `relPath` in the selection ($right) to `content`. The tool is a tiny Node script run
+	 * with this process's own runtime (VS Code's Electron in the extension host, hence
+	 * ELECTRON_RUN_AS_NODE).
+	 */
+	private async withFileContentTool(relPath: string, content: string | Uint8Array, args: string[]): Promise<void> {
 		await this.withScriptTool([
 			'const [right, content, rel] = process.argv.slice(2);',
 			'const target = path.join(right, rel);',
@@ -729,8 +756,7 @@ export class JjRepository {
 			const contentFile = path.join(dir, 'content');
 			fs.writeFileSync(contentFile, content);
 			await this.exec([...tool('edit-args', ['$right', contentFile, relPath]),
-				'squash', '--interactive', '--tool', SCRIPT_TOOL, '--keep-emptied', '--use-destination-message',
-				'--from', rev(from), '--into', rev(into), '--', fileset(relPath)], { env: RUN_AS_NODE });
+				...args, '--tool', SCRIPT_TOOL, '--', fileset(relPath)], { env: RUN_AS_NODE });
 		});
 	}
 

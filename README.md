@@ -36,6 +36,16 @@ The **Source Control** view shows the working-copy change (@) and its parent (@-
    what's left in @.
 4. **Alt+J Shift+V** shows the change you've built, @- against its parent (`jj diff -r @-`).
 
+**Splitting a change** (`jj split`): what you pick moves into a new change placed before the
+rest, with the description you give it; the rest keeps the original description.
+
+- **Whole files:** **Alt+J T** splits @, or right-click any change → *Split…*; tick the files.
+- **Lines:** select them and **Alt+J Shift+T** (or right-click → *Split Selected Lines into a New
+  Change*), in a file of @ or on the right side of any change's diff (double-click it in the
+  graph). That diff then shows what's left.
+
+As in jj, the new part keeps the change ID and the rest gets a new one.
+
 ## jj Changes: the graph
 
 The **jj Changes** view draws `jj log` (your `revsets.log`, or `jj.log.revset`) as a graph:
@@ -58,7 +68,7 @@ resulting graph. Afterwards the moved changes flash, and you're told about new c
 **Double-click** a change for all of its changes in one tab (`jj diff -r X`). Select several
 changes with Ctrl/Shift-click. **Alt+↑/↓** moves a change up or down in its
 stack. Right-click for: new change on top (several selected = merge), edit, describe (full
-multi-line description in an editor tab), rebase onto…, squash into parent, abandon, resolve
+multi-line description in an editor tab), rebase onto…, squash into parent, split, abandon, resolve
 conflicts, bookmarks, push, copy change ID.
 
 Prefer a plain list? Set `"jj.changesView": "list"`.
@@ -123,6 +133,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J Shift+S** | squash the selected lines, or the hunk at the cursor, into @- |
 | **Alt+J V** | show everything in @ in one diff (`jj diff`) |
 | **Alt+J Shift+V** | show the change being built, @- (`jj diff -r @-`) |
+| **Alt+J T** | split files out of @ into a new change (`jj split`) |
+| **Alt+J Shift+T** | split the selected lines into a new change |
 | **Alt+J D** | describe @ in an editor tab |
 | **Alt+J E** | edit another change (`jj edit`) |
 | **Alt+J U** / **R** | undo / redo |

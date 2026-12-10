@@ -209,6 +209,21 @@
 				"category": "jj"
 			},
 			{
+				"command": "jj.split",
+				"title": "Split Change… (jj split)",
+				"category": "jj"
+			},
+			{
+				"command": "jj.change.split",
+				"title": "Split…",
+				"category": "jj"
+			},
+			{
+				"command": "jj.splitSelectedLines",
+				"title": "Split Selected Lines into a New Change",
+				"category": "jj"
+			},
+			{
 				"command": "jj.change.rebase",
 				"title": "Rebase onto…",
 				"category": "jj",
@@ -387,6 +402,18 @@
 		},
 		"menus": {
 			"commandPalette": [
+				{
+					"command": "jj.split",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.change.split",
+					"when": "false"
+				},
+				{
+					"command": "jj.splitSelectedLines",
+					"when": "jj.hasRepository && editorIsOpen && (resourceScheme == file || resourceScheme == jj) && !isInDiffLeftEditor"
+				},
 				{
 					"command": "jj.focusChanges",
 					"when": "jj.hasRepository"
@@ -804,6 +831,11 @@
 					"when": "view == jj.changes && viewItem =~ /^change mutable.* singleParent/"
 				},
 				{
+					"command": "jj.change.split",
+					"group": "2_rewrite@3",
+					"when": "view == jj.changes && viewItem =~ /^change mutable/"
+				},
+				{
 					"command": "jj.change.moveUp",
 					"group": "2_rewrite@3",
 					"when": "view == jj.changes && viewItem =~ /^change mutable/"
@@ -876,6 +908,11 @@
 					"when": "resourceScheme == file && jj.hasRepository && !isInDiffLeftEditor"
 				},
 				{
+					"command": "jj.splitSelectedLines",
+					"when": "jj.hasRepository && editorHasSelection && (resourceScheme == file || resourceScheme == jj) && !isInDiffLeftEditor",
+					"group": "2_jj@2"
+				},
+				{
 					"command": "jj.discardSelectedRanges",
 					"group": "2_jj@2",
 					"when": "resourceScheme == file && jj.hasRepository && !isInDiffLeftEditor"
@@ -921,6 +958,11 @@
 					"command": "jj.change.squash",
 					"group": "2_rewrite@2",
 					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable && singleParent"
+				},
+				{
+					"command": "jj.change.split",
+					"group": "2_rewrite@3",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && mutable"
 				},
 				{
 					"command": "jj.change.moveUp",
@@ -1090,6 +1132,16 @@
 				"command": "jj.focusOperations",
 				"key": "alt+j o",
 				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.split",
+				"key": "alt+j t",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.splitSelectedLines",
+				"key": "alt+j shift+t",
+				"when": "jj.hasRepository && editorTextFocus && (resourceScheme == file || resourceScheme == jj) && !isInDiffLeftEditor"
 			}
 		],
 		"configuration": {

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Split a change** (`jj split`): whole files (Alt+J T for @, or *Split…* on any change in the
+  graph), or selected lines (Alt+J Shift+T) in a file of @ or in any change's diff.
+- **Bookmarks**: moving one backwards or sideways asks first again with jj 0.48 and later.
+- **Graph**: lanes stay aligned under an expanded change's file list.
+
 ## 0.1.0
 
 First public release.
