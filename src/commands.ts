@@ -12,7 +12,7 @@ import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
 import { GraphView } from './graphView';
 import type { RebaseOp } from './graph/layout';
-import { Model } from './model';
+import { Model, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
@@ -346,6 +346,32 @@ export class CommandCenter implements Disposable {
 	@command('jj.changes.refresh')
 	async refreshAll(): Promise<void> {
 		await Promise.all(this.model.repositories.map(r => r.refresh()));
+	}
+
+	// --- Going to the jj views --------------------------------------------------------------
+
+	/** The changes graph, or the list variant (`jj.changesView`). */
+	@command('jj.focusChanges')
+	async focusChanges(): Promise<void> {
+		const list = workspace.getConfiguration('jj').get<string>('changesView') === 'list';
+		await commands.executeCommand(list ? 'jj.changes.focus' : 'jj.graph.focus');
+	}
+
+	@command('jj.focusOperations')
+	async focusOperations(): Promise<void> {
+		await commands.executeCommand('jj.operations.focus');
+	}
+
+	// --- VS Code's Git extension (colocated repositories) -----------------------------------
+
+	@command('jj.disableGit')
+	async disableGit(): Promise<void> {
+		await setGitEnabled(false);
+	}
+
+	@command('jj.enableGit')
+	async enableGit(): Promise<void> {
+		await setGitEnabled(true);
 	}
 
 	@command('jj.showOutput')

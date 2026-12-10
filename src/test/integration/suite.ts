@@ -315,6 +315,15 @@ test('every contributed command is registered by the extension', async () => {
 	assert.deepEqual(missing, []);
 });
 
+test('disable and enable VS Code\'s Git extension for this workspace only', async () => {
+	const workspaceValue = () => workspace.getConfiguration('git').inspect<boolean>('enabled')?.workspaceValue;
+	await commands.executeCommand('jj.disableGit');
+	assert.equal(workspaceValue(), false);
+	await commands.executeCommand('jj.enableGit');
+	assert.equal(workspaceValue(), true);
+	await workspace.getConfiguration('git').update('enabled', undefined, vscode.ConfigurationTarget.Workspace);
+});
+
 test('keybinding path (no arguments): jj new, squash all, describe in editor, Ctrl+Enter setting', async ({ model }) => {
 	const repository = model.repositories[0];
 	const jj = repository.jj;
@@ -435,12 +444,13 @@ test('squash workflow: Alt+J V shows all of @; move lines from inside it; views 
 });
 
 test('graph webview loads inside VS Code (CSP, script URI) and talks back', async ({ graphView }) => {
-	await commands.executeCommand('jj.graph.focus');
+	await commands.executeCommand('jj.focusOperations');
+	await commands.executeCommand('jj.focusChanges'); // Alt+J G: the graph, by default
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);
 });
 
 export async function run(): Promise<void> {
-	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('jj-vscode.jj-vscode'));
+	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('anicke.jj-vscode'));
 	const api = await extension.activate();
 	assert.ok(api, 'extension returned its test API (is jj on PATH?)');
 

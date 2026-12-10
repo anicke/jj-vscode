@@ -121,7 +121,7 @@ export class Model implements Disposable {
 			disable, never);
 
 		if (choice === disable) {
-			await config.update('git.enabled', false, ConfigurationTarget.Workspace);
+			await setGitEnabled(false);
 		} else if (choice === never) {
 			await this.workspaceState.update(key, true);
 		}
@@ -135,6 +135,14 @@ export class Model implements Disposable {
 		this.openRepositories = [];
 		this.disposables = dispose(this.disposables);
 	}
+}
+
+/**
+ * Turn VS Code's Git extension on or off for this workspace only (`git.enabled` in workspace
+ * settings). The Git extension picks the change up without a reload.
+ */
+export async function setGitEnabled(enabled: boolean): Promise<void> {
+	await workspace.getConfiguration().update('git.enabled', enabled, ConfigurationTarget.Workspace);
 }
 
 /** Walk up from `start` looking for a directory containing `.jj/`. */

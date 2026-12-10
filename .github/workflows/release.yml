@@ -1,0 +1,79 @@
+name: Release
+
+# Push a tag vX.Y.Z (matching package.json's version, with a "## X.Y.Z" section in CHANGELOG.md)
+# to run the full CI, publish the .vsix to the VS Code Marketplace, and create a GitHub release
+# with that section as its notes.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Check version and changelog
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          set -euo pipefail
+          version=$(node -p 'require("./package.json").version')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"; exit 1
+          fi
+          heading=$(grep -m1 -E "^## ${version//./\\.}( |$)" CHANGELOG.md || true)
+          if [ -z "$heading" ]; then
+            echo "::error::CHANGELOG.md has no '## $version' section"; exit 1
+          fi
+          if grep -qi unreleased <<<"$heading"; then
+            echo "::error::CHANGELOG.md still marks $version as unreleased"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  ci:
+    needs: check
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish
+    needs: [check, ci]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write # create the GitHub release
+      id-token: write # Marketplace Trusted Publishing (OIDC)
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      # The package CI built and tested, not a rebuild.
+      - uses: actions/download-artifact@v4
+        with:
+          name: jj-vscode-vsix
+      - run: ls -l *.vsix
+
+      # Trusted Publishing: no token. Needs a policy on the Marketplace publisher for this
+      # repository, workflow file release.yml and environment "release".
+      - name: VS Code Marketplace
+        run: npx vsce publish --oidc --packagePath ./*.vsix --skip-duplicate
+
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The CHANGELOG section for this version, without its heading.
+          awk -v v="$VERSION" '
+            /^## / { if (on) exit; on = ($2 == v); next }
+            on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" ./*.vsix --title "$GITHUB_REF_NAME" --notes-file notes.md

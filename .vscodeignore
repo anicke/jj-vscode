@@ -4,5 +4,7 @@
 !dist/webview/graph.js
 !package.json
 !README.md
+!CHANGELOG.md
+!images/icon.png
 !LICENSE
 !THIRD_PARTY_LICENSE-vscode.txt

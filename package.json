@@ -2,9 +2,10 @@
 	"name": "jj-vscode",
 	"displayName": "Jujutsu (jj) Source Control",
 	"description": "Source control support for the Jujutsu (jj) version control system.",
-	"version": "0.0.1",
-	"publisher": "jj-vscode",
+	"version": "0.1.0",
+	"publisher": "anicke",
 	"license": "MIT",
+	"icon": "images/icon.png",
 	"repository": {
 		"type": "git",
 		"url": "https://github.com/anicke/jj-vscode.git"
@@ -141,6 +142,26 @@
 			{
 				"command": "jj.showOutput",
 				"title": "Show jj Output",
+				"category": "jj"
+			},
+			{
+				"command": "jj.focusChanges",
+				"title": "Go to Changes",
+				"category": "jj"
+			},
+			{
+				"command": "jj.focusOperations",
+				"title": "Go to Operations",
+				"category": "jj"
+			},
+			{
+				"command": "jj.disableGit",
+				"title": "Disable Git Extension for This Workspace",
+				"category": "jj"
+			},
+			{
+				"command": "jj.enableGit",
+				"title": "Enable Git Extension for This Workspace",
 				"category": "jj"
 			},
 			{
@@ -366,6 +387,22 @@
 		},
 		"menus": {
 			"commandPalette": [
+				{
+					"command": "jj.focusChanges",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.focusOperations",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.disableGit",
+					"when": "jj.hasRepository && config.git.enabled"
+				},
+				{
+					"command": "jj.enableGit",
+					"when": "jj.hasRepository && !config.git.enabled"
+				},
 				{
 					"command": "jj.openChange",
 					"when": "false"
@@ -1042,6 +1079,16 @@
 			{
 				"command": "jj.diffParent",
 				"key": "alt+j shift+v",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.focusChanges",
+				"key": "alt+j g",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.focusOperations",
+				"key": "alt+j o",
 				"when": "jj.hasRepository"
 			}
 		],

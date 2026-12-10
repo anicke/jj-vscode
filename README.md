@@ -7,7 +7,9 @@ a commit graph you can rebase by drag and drop, undo that keeps your edits, the 
 for conflicts, and Gerrit uploads.
 
 **Requirements:** jj 0.44 or newer on `PATH` (or set `jj.path`). Works with colocated jj + git
-repositories. Tested on Linux and Windows against jj 0.44 and the latest release.
+repositories; VS Code's Git extension would show the same repository a second time, so the
+extension offers to turn it off for that workspace (also **jj: Disable / Enable Git Extension for
+This Workspace** in the Command Palette). Tested on Linux and Windows against jj 0.44 and the latest release.
 
 ## Working copy
 
@@ -125,6 +127,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J E** | edit another change (`jj edit`) |
 | **Alt+J U** / **R** | undo / redo |
 | **Alt+J F** / **P** | fetch / push (or upload to Gerrit) |
+| **Alt+J G** / **O** | go to the jj Changes / jj Operations view |
 
 ## Settings
 
@@ -144,7 +147,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
 | `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
 | `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |
-| `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). |
+| `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |
 
 ## More
 

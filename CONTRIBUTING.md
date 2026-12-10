@@ -31,6 +31,23 @@ CI runs typecheck and backend tests on Linux and Windows against jj 0.44.0 (the 
 supported) and the latest release, and the integration tests on Linux. macOS isn't in CI: one
 macOS job per run never got a runner and was cancelled after 15 minutes.
 
+## Releasing
+
+1. Set `version` in `package.json` and rename CHANGELOG.md's `## X.Y.Z (unreleased)` heading
+   to `## X.Y.Z`.
+2. Push that to main, then tag it: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+
+The Release workflow refuses a tag that doesn't match the version or the changelog, runs the
+full CI, then publishes the tested `.vsix` to the VS Code Marketplace and creates a GitHub
+release with the changelog section as its notes. The publish job runs in the `release`
+environment, so required reviewers can be added there.
+
+Publishing uses Marketplace Trusted Publishing (OIDC), with no token: the `anicke` publisher has
+a policy for this repository, workflow `release.yml` and environment `release`. Renaming the
+workflow or the environment needs a matching change to that policy.
+
+The icon is drawn by `images/icon.py`.
+
 ## Principles
 
 - **Stable VS Code APIs only**, so the extension works from the Marketplace. (VS Code's own Git

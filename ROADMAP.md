@@ -16,11 +16,12 @@
 - **Gerrit**: upload with options, open in Gerrit, clean-up of submitted changes after fetch.
 - **Keyboard**: Alt+J chords for the core workflow.
 - **CI**: Linux and Windows × jj 0.44 and latest; integration tests in real VS Code.
+- **Release**: tagged versions are published to the VS Code Marketplace (Trusted Publishing)
+  with a GitHub release.
 
 ## Next
 
-- **Release**: publisher name, icon, CHANGELOG, a release workflow that publishes tagged
-  versions to the VS Code Marketplace and Open VSX (needs tokens from the repository owner).
+- **Open VSX**: also publish there (for VSCodium, Cursor and other non-Microsoft builds).
 
 ## Out of scope
 

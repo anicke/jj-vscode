@@ -1,0 +1,24 @@
+# Changelog
+
+## 0.1.0
+
+First public release.
+
+- **Working copy in Source Control**: @, @- and conflict groups; describe, new, commit and
+  discard; squash whole files or selected lines between @ and @-; gutter diffs, including for
+  merge changes (against the auto-merged parents); Explorer decorations.
+- **Undo that keeps your edits**: undo and redo built from the operation log, and an operations
+  view to undo a single operation or restore to any point.
+- **jj Changes graph**: the `jj log` graph, drawn; drag-and-drop rebase with a preview;
+  multi-select; reorder with Alt+↑/↓; context actions; a list variant.
+- **Squash workflow**: whole-change diffs (Alt+J V / Alt+J Shift+V, or double-click in the graph).
+- **Remotes**: fetch, and push with a preview; bookmarks; credential prompts; a status bar item
+  showing how far you are behind (↓) or ahead (↑) of trunk; optional silent auto-fetch. Undo
+  skips fetches.
+- **Conflicts** open in VS Code's merge editor.
+- **Gerrit**: upload with options, *Open in Gerrit*, and clean-up of submitted changes after a
+  fetch.
+- **Keyboard**: Alt+J chords for the core workflow, and Alt+J G / Alt+J O to go to the jj
+  Changes and jj Operations views.
+- **Colocated repositories**: an offer to turn off VS Code's Git extension for the workspace,
+  and Command Palette commands to turn it off or back on.
