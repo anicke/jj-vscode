@@ -7,7 +7,7 @@
 
 import * as path from 'path';
 import { commands, Disposable, env, Memento, QuickPickItem, QuickPickItemKind, Range, Selection, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
-import { GERRIT_COMMIT_TRAILERS, GerritUploadOptions, JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { BookmarkBackwardsError, GERRIT_COMMIT_TRAILERS, GerritUploadOptions, JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
 import { GraphView } from './graphView';
@@ -607,7 +607,7 @@ export class CommandCenter implements Disposable {
 		try {
 			await this.mutate(repository, l10n.t('Setting bookmark…'), () => repository.jj.setBookmark(name.trim(), ref(commit)));
 		} catch (err) {
-			if (!(err instanceof JjError && /backwards or sideways/.test(err.stderr))) {
+			if (!(err instanceof BookmarkBackwardsError)) {
 				throw err;
 			}
 			if (await this.confirm(l10n.t('Move bookmark "{0}" backwards or sideways to {1}?', name, shortId(commit.changeId)), l10n.t('Move Bookmark'),

@@ -19,6 +19,9 @@ export interface Logger {
 	error(message: string | Error): void;
 }
 
+/** setBookmark: the move is backwards or sideways and was not allowed. */
+export class BookmarkBackwardsError extends Error { }
+
 export class JjError extends Error {
 	constructor(
 		message: string,
@@ -368,6 +371,12 @@ export class Jj {
 
 	constructor(readonly jjPath: string, readonly version: string, private readonly logger: Logger) { }
 
+	/** Whether this jj is `major.minor` or newer (`version` is e.g. `0.48.0-7c41378f`). */
+	atLeast(major: number, minor: number): boolean {
+		const [, ma, mi] = /^(\d+)\.(\d+)/.exec(this.version) ?? [];
+		return ma === undefined || Number(ma) > major || (Number(ma) === major && Number(mi) >= minor);
+	}
+
 	static async find(hint: string | null | undefined, logger: Logger): Promise<Jj> {
 		const candidate = hint || 'jj';
 		const { stdout } = await execRaw(candidate, ['--version'], process.cwd(), false);
@@ -623,8 +632,22 @@ export class JjRepository {
 		return lines(out).map(l => JSON.parse(l));
 	}
 
+	/**
+	 * Point bookmark `name` at `revision`. A move backwards or sideways (to a revision that does
+	 * not descend from where the bookmark is) throws BookmarkBackwardsError unless
+	 * `allowBackwards`. Checked here: jj 0.48 and later make such moves without asking, and
+	 * deprecate the `--allow-backwards` that older jj needs for them.
+	 */
 	async setBookmark(name: string, revision: string, allowBackwards = false): Promise<void> {
-		await this.exec(['bookmark', 'set', ...(allowBackwards ? ['--allow-backwards'] : []), '-r', rev(revision), '--', name]);
+		if (!allowBackwards) {
+			const notBehind = await this.exec(['log', '--no-graph', '-r', `bookmarks(exact:${JSON.stringify(name)}) ~ ::${rev(revision)}`,
+				'-T', '"x\\n"'], { ignoreWorkingCopy: true });
+			if (notBehind.trim()) {
+				throw new BookmarkBackwardsError(`Moving bookmark ${name} backwards or sideways`);
+			}
+		}
+		const flag = allowBackwards && !this.jj.atLeast(0, 48) ? ['--allow-backwards'] : [];
+		await this.exec(['bookmark', 'set', ...flag, '-r', rev(revision), '--', name]);
 	}
 
 	async deleteBookmarks(names: string[]): Promise<void> {

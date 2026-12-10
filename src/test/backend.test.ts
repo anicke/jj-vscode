@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { changeIdFromTrailers, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 
@@ -291,7 +291,8 @@ test('bookmarks: set, refuse backwards unless allowed, delete', async () => {
 	assert.deepEqual(b.bookmarks, ['feat']);
 	assert.deepEqual(b.bookmarkLabels, ['feat']);
 
-	await assert.rejects(repo.setBookmark('feat', ref(A)), /backwards or sideways/);
+	await assert.rejects(repo.setBookmark('feat', ref(A)), BookmarkBackwardsError);
+	assert.deepEqual((await repo.getCommits(ref(B)))[0].bookmarks, ['feat'], 'refused: not moved');
 	await repo.setBookmark('feat', ref(A), true);
 	assert.deepEqual((await repo.getCommits(ref(A)))[0].bookmarks, ['feat']);
 
@@ -679,4 +680,13 @@ test('a fetch that hangs is aborted (process group killed)', async () => {
 		sockets.forEach(s => s.destroy());
 		server.close();
 	}
+});
+
+test('Jj.atLeast compares the major.minor of jj --version', () => {
+	const at = (version: string) => new Jj('jj', version, { info() { }, warn() { }, error() { }, trace() { } } as unknown as Logger);
+	assert.ok(at('0.48.0-7c41378fabc3').atLeast(0, 48));
+	assert.ok(at('0.48.1').atLeast(0, 47));
+	assert.ok(at('1.2.0').atLeast(0, 48));
+	assert.ok(!at('0.47.1-d16ee1fc').atLeast(0, 48));
+	assert.ok(!at('0.44.0').atLeast(0, 48));
 });
