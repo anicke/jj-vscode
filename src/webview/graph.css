@@ -84,7 +84,9 @@ header select {
 .pill.remote { background: transparent; border: 1px solid var(--vscode-badge-background); color: var(--vscode-descriptionForeground); }
 .pill.warn { background: var(--vscode-inputValidation-errorBackground, var(--vscode-charts-red)); color: var(--vscode-foreground); }
 
-.file { padding-left: 4px; color: var(--vscode-foreground); }
+.file { color: var(--vscode-foreground); }
+/* Indent file names after the graph, never the graph itself: its lanes must line up with the change rows'. */
+.file .twisty { margin-right: 4px; }
 .file .status { flex: none; width: 14px; text-align: center; font-weight: 600; margin-right: 4px; }
 .file .status.M { color: var(--vscode-gitDecoration-modifiedResourceForeground); }
 .file .status.A { color: var(--vscode-gitDecoration-addedResourceForeground); }
