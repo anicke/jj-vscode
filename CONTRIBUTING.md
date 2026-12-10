@@ -46,6 +46,10 @@ Publishing uses Marketplace Trusted Publishing (OIDC), with no token: the `anick
 a policy for this repository, workflow `release.yml` and environment `release`. Renaming the
 workflow or the environment needs a matching change to that policy.
 
+The `release` environment only accepts `v*` tags and waits for an approval from the repository
+owner; `v*` tags can't be moved or deleted, and `main` can't be force-pushed or deleted. Actions
+are pinned to commit SHAs (the repository requires it); Dependabot updates the pins.
+
 The icon is drawn by `images/icon.py`.
 
 ## Principles
