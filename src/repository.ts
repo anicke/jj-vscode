@@ -161,10 +161,11 @@ export class Repository implements Disposable {
 		this.conflictsGroup = this.sourceControl.createResourceGroup('conflicts', l10n.t('Conflicts'));
 		this.workingCopyGroup = this.sourceControl.createResourceGroup('workingCopy', l10n.t('Working Copy (@)'));
 		this.parentGroup = this.sourceControl.createResourceGroup('parent', l10n.t('Parent (@-)'));
-		for (const group of [this.conflictsGroup, this.workingCopyGroup, this.parentGroup]) {
+		// Working Copy stays visible in an empty change: it anchors Parent and shows which change @ is.
+		for (const group of [this.conflictsGroup, this.parentGroup]) {
 			group.hideWhenEmpty = true;
-			this.disposables.push(group);
 		}
+		this.disposables.push(this.conflictsGroup, this.workingCopyGroup, this.parentGroup);
 
 		// Any file change in the workspace (minus jj/git internals) may need a snapshot.
 		const fileWatcher = workspace.createFileSystemWatcher(new RelativePattern(rootUri, '**'));
@@ -273,6 +274,8 @@ export class Repository implements Disposable {
 			this.conflictsGroup.resourceStates = wcResources.filter(r => r.group === 'conflicts');
 			this.workingCopyGroup.resourceStates = wcResources.filter(r => r.group === 'workingCopy');
 			this.parentGroup.resourceStates = parentResources;
+			// 'empty' hides the header's diff / squash all / restore all, which would have nothing to act on.
+			this.workingCopyGroup.contextValue = changes.length === 0 ? 'empty' : undefined;
 			this.workingCopyGroup.label = `${l10n.t('Working Copy (@)')} ${shortId(workingCopy.changeId)}${workingCopy.conflict ? ' ⚠' : ''}`;
 			this.parentGroup.label = showParent ? `${l10n.t('Parent (@-)')} ${shortId(parents[0].changeId)} ${firstLine(parents[0].description)}` : l10n.t('Parent (@-)');
 			this.sourceControl.count = changes.length;

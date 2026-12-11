@@ -647,17 +647,17 @@
 				{
 					"command": "jj.squashAll",
 					"group": "inline@1",
-					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy && scmResourceGroupState != empty"
 				},
 				{
 					"command": "jj.restoreAll",
 					"group": "inline@2",
-					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy && scmResourceGroupState != empty"
 				},
 				{
 					"command": "jj.diffWorkingCopy",
 					"group": "inline@0",
-					"when": "scmProvider == jj && scmResourceGroup == workingCopy"
+					"when": "scmProvider == jj && scmResourceGroup == workingCopy && scmResourceGroupState != empty"
 				},
 				{
 					"command": "jj.diffParent",

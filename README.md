@@ -16,6 +16,7 @@ This Workspace** in the Command Palette). Tested on Linux and Windows against jj
 The **Source Control** view shows the working-copy change (@) and its parent (@-):
 
 - **Working Copy (@)** and **Parent (@-)** list changed files; **Conflicts** lists conflicted ones.
+  *Working Copy* stays visible in an empty change, so you can always see which change @ is.
   Click a file for its diff; gutters show changes against @-.
 - The input box is @'s description: **Ctrl+Enter** runs `jj describe`
   (or `jj commit`, see `jj.inputBox.acceptAction`). Title bar: **✓** commit, **+** new, undo, redo.
