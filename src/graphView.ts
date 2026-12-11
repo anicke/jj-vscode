@@ -178,6 +178,7 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 	return {
 		id: c.commitId,
 		changeId: c.changeId,
+		changeIdPrefix: c.changeIdPrefix,
 		parents: c.parents,
 		description: firstLine(c.description),
 		author: c.author.name,

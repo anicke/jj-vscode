@@ -9,6 +9,8 @@ export interface GraphCommit {
 	/** Commit id (graph node id; parents refer to these). */
 	id: string;
 	changeId: string;
+	/** Shortest unique prefix of changeId (highlighted, like jj log). */
+	changeIdPrefix: string;
 	parents: string[];
 	description: string;
 	author: string;

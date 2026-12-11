@@ -43,6 +43,8 @@ export interface JjSignature {
 export interface JjCommit {
 	commitId: string;
 	changeId: string;
+	/** The shortest unique prefix of the change id, as jj log highlights it. */
+	changeIdPrefix: string;
 	/** Commit ids of the parents. */
 	parents: string[];
 	description: string;
@@ -130,6 +132,7 @@ const COMMIT_TEMPLATE = record([
 	'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))',
 	'json(stringify(format_gerrit_change_id_trailer(self)))',
 	CHANGE_ID_TRAILERS,
+	'json(self.change_id().shortest().prefix())',
 ]);
 
 const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + record([
@@ -147,11 +150,12 @@ function lines(stdout: string): string[] {
 
 export function parseCommits(stdout: string): JjCommit[] {
 	return lines(stdout).map(line => {
-		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks, derivedChangeId, changeIdTrailers] = line.split('\t').map(v => JSON.parse(v));
+		const [self, conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks, derivedChangeId, changeIdTrailers, changeIdPrefix] = line.split('\t').map(v => JSON.parse(v));
 		const trailer = changeIdFromTrailers(changeIdTrailers as string[]);
 		return {
 			commitId: self.commit_id,
 			changeId: self.change_id,
+			changeIdPrefix,
 			parents: self.parents,
 			description: self.description,
 			author: self.author,

@@ -147,7 +147,7 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	div.append(twisty);
 
 	const id = el('span', { class: 'id' });
-	id.append(el('b', {}, commit.changeId.slice(0, 4)), el('span', {}, commit.changeId.slice(4, 8)));
+	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, short(commit.changeId).slice(commit.changeIdPrefix.length)));
 	div.append(id);
 	for (const b of commit.bookmarks) {
 		div.append(el('span', { class: 'pill' }, b));

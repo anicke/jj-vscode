@@ -55,6 +55,9 @@ test('Changes view lists the stack and expands a change to its files', async ({ 
 	const files = await changesView.getChildren(b);
 	assert.equal(files.length, 1);
 	assert.ok(repository.log.length >= 4);
+	for (const c of repository.log) {
+		assert.ok(c.changeIdPrefix.length > 0 && c.changeId.startsWith(c.changeIdPrefix), `${c.changeIdPrefix} is a prefix of ${c.changeId}`);
+	}
 });
 
 test('move up (rebase) through the command, then undo it', async ({ model, changesView }) => {
