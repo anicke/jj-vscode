@@ -20,6 +20,7 @@ export interface TestApi {
 	model: Model;
 	changesView: ChangesView;
 	graphView: GraphView;
+	fileSystemProvider: JjFileSystemProvider;
 	userDataDir: string | undefined;
 }
 
@@ -57,17 +58,18 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 	const graphView = new GraphView(model, context.extensionUri);
 	context.subscriptions.push(graphView);
 	context.subscriptions.push(descriptionEditor);
+	const fileSystemProvider = new JjFileSystemProvider(model);
 	const userDataDir = userDataDirFrom(context.globalStorageUri);
 	logger.info(`User data dir: ${userDataDir ?? '(unknown; the merge editor uses the default VS Code instance)'}`);
 	context.subscriptions.push(
 		model,
 		changesView,
 		new CommandCenter(model, changesView, logger, userDataDir, descriptionEditor, graphView, context.workspaceState),
-		new JjFileSystemProvider(model),
+		fileSystemProvider,
 		new JjDecorationProvider(model),
 		new OperationsView(model),
 	);
-	return { model, changesView, graphView, userDataDir };
+	return { model, changesView, graphView, fileSystemProvider, userDataDir };
 }
 
 export function deactivate(): void { }

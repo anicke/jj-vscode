@@ -514,6 +514,9 @@ export async function run(): Promise<void> {
 	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('anicke.jj-vscode'));
 	const api = await extension.activate();
 	assert.ok(api, 'extension returned its test API (is jj on PATH?)');
+	// The test window often lacks focus (and window managers refuse to give it), so don't hold
+	// jj: document refreshes until it is focused.
+	api.fileSystemProvider.waitForWindowFocus = false;
 
 	let failed = 0;
 	for (const [name, fn] of tests) {

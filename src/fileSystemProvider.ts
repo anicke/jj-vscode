@@ -27,6 +27,8 @@ export class JjFileSystemProvider implements FileSystemProvider {
 	private _onDidChangeFile = new EventEmitter<FileChangeEvent[]>();
 	readonly onDidChangeFile: Event<FileChangeEvent[]> = this._onDidChangeFile.event;
 
+	/** Hold change events until the window is focused, like the Git extension. Tests turn it off. */
+	waitForWindowFocus = true;
 	private changedRepositoryRoots = new Set<string>();
 	private cache = new Map<string, CacheRow>();
 	private mtime = new Date().getTime();
@@ -52,7 +54,7 @@ export class JjFileSystemProvider implements FileSystemProvider {
 
 	@throttle
 	private async fireChangeEvents(): Promise<void> {
-		if (!window.state.focused) {
+		if (this.waitForWindowFocus && !window.state.focused) {
 			const onDidFocusWindow = filterEvent(window.onDidChangeWindowState, e => e.focused);
 			await eventToPromise(onDidFocusWindow);
 		}
