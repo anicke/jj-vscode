@@ -719,16 +719,6 @@
 					"when": "view == jj.operations"
 				},
 				{
-					"command": "jj.undo",
-					"group": "navigation@1",
-					"when": "view == jj.changes"
-				},
-				{
-					"command": "jj.redo",
-					"group": "navigation@2",
-					"when": "view == jj.changes"
-				},
-				{
 					"command": "jj.changes.refresh",
 					"group": "navigation@5",
 					"when": "view == jj.changes"
@@ -742,16 +732,6 @@
 					"command": "jj.git.push",
 					"group": "navigation@4",
 					"when": "view == jj.changes && !jj.gerritMode"
-				},
-				{
-					"command": "jj.undo",
-					"group": "navigation@1",
-					"when": "view == jj.graph"
-				},
-				{
-					"command": "jj.redo",
-					"group": "navigation@2",
-					"when": "view == jj.graph"
 				},
 				{
 					"command": "jj.git.fetch",

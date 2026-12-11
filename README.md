@@ -75,7 +75,7 @@ Prefer a plain list? Set `"jj.changesView": "list"`.
 
 ## Undo
 
-Every action can be undone: **Undo** / **Redo** in the title bars, **Ctrl+Z** / **Ctrl+Shift+Z**
+Every action can be undone: **Undo** / **Redo** in the Source Control and jj Operations title bars, **Ctrl+Z** / **Ctrl+Shift+Z**
 in the jj views, or **Alt+J U** / **Alt+J R** anywhere. Undo reverts your last *action* and
 keeps edits you made since (unlike `jj undo`, which would undo the latest working-copy
 snapshot).
