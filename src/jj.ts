@@ -47,6 +47,11 @@ export interface JjCommit {
 	changeIdPrefix: string;
 	/** Commit ids of the parents. */
 	parents: string[];
+	/**
+	 * Only filled in by getLog: when a parent is outside the log, the nearest ancestors that are in
+	 * it (what `jj log` connects through "(elided revisions)").
+	 */
+	elidedParents: string[];
 	description: string;
 	author: JjSignature;
 	conflict: boolean;
@@ -157,6 +162,7 @@ export function parseCommits(stdout: string): JjCommit[] {
 			changeId: self.change_id,
 			changeIdPrefix,
 			parents: self.parents,
+			elidedParents: [],
 			description: self.description,
 			author: self.author,
 			conflict, empty, immutable, bookmarks, currentWorkingCopy, divergent, root, bookmarkLabels, remoteBookmarks,
@@ -508,7 +514,17 @@ export class JjRepository {
 	/** `revset` undefined = the user's `revsets.log` (what plain `jj log` shows). */
 	async getLog(revset: string | undefined, limit: number): Promise<JjCommit[]> {
 		const r = revset ? ['-r', revset] : [];
-		return parseCommits(await this.exec(['log', '--no-graph', ...r, '-n', String(limit), '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+		const log = parseCommits(await this.exec(['log', '--no-graph', ...r, '-n', String(limit), '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
+		const shown = new Set(log.map(c => c.commitId));
+		const all = log.map(c => rev(c.commitId)).join('|');
+		for (const c of log) {
+			if (c.parents.some(p => !shown.has(p))) {
+				// The nearest shown ancestors, minus those already reachable through a shown parent.
+				const out = await this.exec(['log', '--no-graph', '-r', `heads((${all}) & ::(${c.parents.map(rev).join('|')}))`, '-T', 'commit_id ++ "\\n"'], { ignoreWorkingCopy: true });
+				c.elidedParents = lines(out).filter(id => !c.parents.includes(id));
+			}
+		}
+		return log;
 	}
 
 	async getChanges(revision: string): Promise<JjFileChange[]> {

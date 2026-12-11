@@ -55,6 +55,21 @@ test('layout: parents outside the shown set become stubs', () => {
 	assert.deepEqual(rows[0].below, []);
 });
 
+test('layout: an old fork point reached through hidden commits gets a dashed edge, not a free lane', () => {
+	// main and a branch both descend from base through commits outside the shown set.
+	const { rows } = layout([
+		{ id: 'main', parents: ['h1'], elidedParents: ['base'] },
+		{ id: 'branch', parents: ['h2'], elidedParents: ['base'] },
+		{ id: 'base', parents: [] },
+	]);
+	const [main, branch, base] = rows;
+	assert.deepEqual(main.lines, [{ kind: 'out', from: 0, to: 0, color: main.color, elided: true }]);
+	assert.equal(branch.lane, 1, 'branch does not take the lane under main as if it were its child');
+	assert.ok(branch.lines.some(l => l.kind === 'pass' && l.from === 0 && l.elided), 'main\'s dashed lane passes the branch');
+	assert.deepEqual(branch.lines.filter(l => l.kind === 'out').map(l => [l.from, l.to, l.elided]), [[1, 0, true]]);
+	assert.deepEqual(base.lines.filter(l => l.kind === 'in').map(l => l.from), [0]);
+});
+
 // --- Preview vs. real jj ----------------------------------------------------------------------
 
 async function makeRepo(): Promise<{ root: string; repo: JjRepository }> {
@@ -147,3 +162,13 @@ for (const [mode, source, placement, target] of CASES) {
 		}
 	});
 }
+
+test('getLog: parents outside the log resolve to the nearest shown ancestors', async () => {
+	const { repo, ids } = await fixture();
+	const log = await repo.getLog(`${ids.D} | ${ids.F} | ${ids.A}`, 10);
+	const byChange = (id: string) => log.find(c => c.changeId === id)!;
+	const a = byChange(ids.A).commitId;
+	assert.deepEqual(byChange(ids.D).elidedParents, [a], 'D reaches A through hidden C and B');
+	assert.deepEqual(byChange(ids.F).elidedParents, [a], 'F reaches A through hidden E and B');
+	assert.deepEqual(byChange(ids.A).elidedParents, [], 'nothing shown below A');
+});

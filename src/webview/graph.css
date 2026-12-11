@@ -146,3 +146,5 @@ svg .node-immutable { stroke-width: 1.5; }
 svg .conflict-mark { stroke: var(--vscode-charts-red); stroke-width: 1.8; }
 svg path, svg line { fill: none; stroke-width: 1.6; }
 svg .stub { stroke-dasharray: 2 2; }
+/* An edge through revisions outside the graph (jj log's "(elided revisions)"). */
+svg .elided { stroke-dasharray: 4 3; }

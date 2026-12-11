@@ -230,7 +230,7 @@ function graphCell(row: GraphRow, width: number, commit: GraphCommit): SVGSVGEle
 		} else {
 			d = `M ${x1} ${mid} L ${x1} ${ROW_H - 2}`;
 		}
-		s.append(svgEl('path', { d, stroke, class: line.kind === 'stub' ? 'stub' : '' }));
+		s.append(svgEl('path', { d, stroke, class: line.kind === 'stub' ? 'stub' : line.elided ? 'elided' : '' }));
 	}
 
 	const cx = x(row.lane), stroke = laneColor(row.color);
@@ -253,8 +253,8 @@ function graphCell(row: GraphRow, width: number, commit: GraphCommit): SVGSVGEle
 /** Under an expanded change: just the lanes that continue below it. */
 function continuationCell(row: GraphRow, width: number): SVGSVGElement {
 	const s = svg(width);
-	for (const { lane, color } of row.below) {
-		s.append(svgEl('path', { d: `M ${x(lane)} 0 L ${x(lane)} ${ROW_H}`, stroke: laneColor(color) }));
+	for (const { lane, color, elided } of row.below) {
+		s.append(svgEl('path', { d: `M ${x(lane)} 0 L ${x(lane)} ${ROW_H}`, stroke: laneColor(color), class: elided ? 'elided' : '' }));
 	}
 	return s;
 }

@@ -12,6 +12,8 @@ export interface GraphCommit {
 	/** Shortest unique prefix of changeId (highlighted, like jj log). */
 	changeIdPrefix: string;
 	parents: string[];
+	/** Shown ancestors reached through commits outside the graph (drawn dashed). */
+	elidedParents: string[];
 	description: string;
 	author: string;
 	timestamp: string;
