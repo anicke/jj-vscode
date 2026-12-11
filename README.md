@@ -15,7 +15,7 @@ This Workspace** in the Command Palette). Tested on Linux and Windows against jj
 
 The **Source Control** view shows the working-copy change (@) and its parent (@-):
 
-- **Working Copy (@)** and **Parent (@-)** list changed files; **Conflicts** lists conflicted ones.
+- **Working Copy** (@) and **Parent** (@-) list changed files, each headed by its change id; **Conflicts** lists conflicted ones.
   *Working Copy* stays visible in an empty change, so you can always see which change @ is.
   Click a file for its diff; gutters show changes against @-.
 - The input box is @'s description: **Ctrl+Enter** runs `jj describe`
@@ -150,7 +150,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.changesView` | `graph` | `graph` or `list` for the jj Changes view. |
 | `jj.log.revset` | your `revsets.log` | Revset shown in jj Changes. |
 | `jj.log.limit` | `200` | Maximum changes shown. |
-| `jj.showParentChanges` | `true` | Show the *Parent (@-)* group. |
+| `jj.showParentChanges` | `true` | Show the *Parent* (@-) group. |
 | `jj.inputBox.acceptAction` | `describe` | What Ctrl+Enter in the input box does: `describe` or `commit`. |
 | `jj.confirmUndo` | `true` | Confirm before undo/redo. |
 | `jj.operations.showSnapshots` | `false` | Show working-copy snapshots in jj Operations. |

@@ -159,8 +159,8 @@ export class Repository implements Disposable {
 		this.disposables.push(this.sourceControl);
 
 		this.conflictsGroup = this.sourceControl.createResourceGroup('conflicts', l10n.t('Conflicts'));
-		this.workingCopyGroup = this.sourceControl.createResourceGroup('workingCopy', l10n.t('Working Copy (@)'));
-		this.parentGroup = this.sourceControl.createResourceGroup('parent', l10n.t('Parent (@-)'));
+		this.workingCopyGroup = this.sourceControl.createResourceGroup('workingCopy', l10n.t('Working Copy'));
+		this.parentGroup = this.sourceControl.createResourceGroup('parent', l10n.t('Parent'));
 		// Working Copy stays visible in an empty change: it anchors Parent and shows which change @ is.
 		for (const group of [this.conflictsGroup, this.parentGroup]) {
 			group.hideWhenEmpty = true;
@@ -276,8 +276,11 @@ export class Repository implements Disposable {
 			this.parentGroup.resourceStates = parentResources;
 			// 'empty' hides the header's diff / squash all / restore all, which would have nothing to act on.
 			this.workingCopyGroup.contextValue = changes.length === 0 ? 'empty' : undefined;
-			this.workingCopyGroup.label = `${l10n.t('Working Copy (@)')} ${shortId(workingCopy.changeId)}${workingCopy.conflict ? ' ⚠' : ''}`;
-			this.parentGroup.label = showParent ? `${l10n.t('Parent (@-)')} ${shortId(parents[0].changeId)} ${firstLine(parents[0].description)}` : l10n.t('Parent (@-)');
+			// Plain text only (no bold): name · jj's shortest unique change id prefix · description.
+			this.workingCopyGroup.label = [l10n.t('Working Copy'), workingCopy.changeIdPrefix].join(' · ') + (workingCopy.conflict ? ' ⚠' : '');
+			this.parentGroup.label = showParent
+				? [l10n.t('Parent'), parents[0].changeIdPrefix, firstLine(parents[0].description)].filter(Boolean).join(' · ')
+				: l10n.t('Parent');
 			this.sourceControl.count = changes.length;
 
 			this._resources = new Map(wcResources.map(r => [r.resourceUri.fsPath, r]));

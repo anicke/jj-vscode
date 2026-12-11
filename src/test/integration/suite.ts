@@ -352,6 +352,7 @@ test('keybinding path (no arguments): jj new, squash all, describe in editor, Ct
 	assert.equal(repository.workingCopyGroup.resourceStates.length, 0, '@ is empty after squash');
 	assert.equal(repository.workingCopyGroup.hideWhenEmpty, undefined, 'Working Copy stays visible when empty');
 	assert.equal(repository.workingCopyGroup.contextValue, 'empty', 'header actions hidden when empty');
+	assert.equal(repository.workingCopyGroup.label, `Working Copy · ${repository.workingCopy!.changeIdPrefix}`);
 
 	// Alt+J D
 	await commands.executeCommand('jj.describeInEditor');
