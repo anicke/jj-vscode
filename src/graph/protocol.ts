@@ -38,7 +38,6 @@ export type ToWebview =
 	| {
 		type: 'state';
 		repoRoot: string;
-		repositories: { root: string; name: string }[];
 		commits: GraphCommit[];
 		/** Change ids to flash briefly (e.g. just rebased). */
 		highlight: string[];
@@ -47,7 +46,6 @@ export type ToWebview =
 
 export type FromWebview =
 	| { type: 'ready' }
-	| { type: 'selectRepository'; root: string }
 	| { type: 'select'; ids: string[] }
 	| { type: 'expand'; id: string }
 	| { type: 'openFile'; id: string; path: string }

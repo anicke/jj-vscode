@@ -21,20 +21,6 @@ body {
 	overflow-x: hidden;
 }
 
-header {
-	display: flex;
-	gap: 6px;
-	align-items: center;
-	padding: 2px 8px;
-	color: var(--vscode-descriptionForeground);
-}
-header select {
-	background: var(--vscode-dropdown-background);
-	color: var(--vscode-dropdown-foreground);
-	border: 1px solid var(--vscode-dropdown-border);
-	font: inherit;
-}
-
 #rows { position: relative; outline: none; }
 
 .row {

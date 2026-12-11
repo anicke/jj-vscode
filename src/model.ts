@@ -80,11 +80,13 @@ export class Model implements Disposable {
 			}
 		}
 		void commands.executeCommand('setContext', 'jj.hasRepository', this.openRepositories.length > 0);
+		this.updateContextKeys();
 	}
 
 	/** Context keys for menus: Gerrit mode replaces Push with Upload; review URL enables links. */
 	private updateContextKeys(): void {
 		const repositories = this.repositories;
+		void commands.executeCommand('setContext', 'jj.multipleRepositories', repositories.length > 1);
 		void commands.executeCommand('setContext', 'jj.gerritMode', repositories.some(r => r.gerritMode));
 		void commands.executeCommand('setContext', 'jj.gerritReviewUrl', repositories.some(r => r.gerritMode && !!r.gerrit.reviewUrl));
 	}

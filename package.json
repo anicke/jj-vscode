@@ -165,6 +165,12 @@
 				"category": "jj"
 			},
 			{
+				"command": "jj.graph.selectRepository",
+				"title": "Select Repository",
+				"category": "jj",
+				"icon": "$(repo)"
+			},
+			{
 				"command": "jj.changes.refresh",
 				"title": "Refresh Changes",
 				"category": "jj",
@@ -402,6 +408,10 @@
 		},
 		"menus": {
 			"commandPalette": [
+				{
+					"command": "jj.graph.selectRepository",
+					"when": "jj.multipleRepositories"
+				},
 				{
 					"command": "jj.split",
 					"when": "jj.hasRepository"
@@ -732,6 +742,11 @@
 					"command": "jj.git.push",
 					"group": "navigation@4",
 					"when": "view == jj.changes && !jj.gerritMode"
+				},
+				{
+					"command": "jj.graph.selectRepository",
+					"group": "navigation@0",
+					"when": "view == jj.graph && jj.multipleRepositories"
 				},
 				{
 					"command": "jj.git.fetch",

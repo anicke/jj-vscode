@@ -348,6 +348,11 @@ export class CommandCenter implements Disposable {
 		await Promise.all(this.model.repositories.map(r => r.refresh()));
 	}
 
+	@command('jj.graph.selectRepository')
+	async selectGraphRepository(): Promise<void> {
+		await this.graphView.pickRepository();
+	}
+
 	// --- Going to the jj views --------------------------------------------------------------
 
 	/** The changes graph, or the list variant (`jj.changesView`). */

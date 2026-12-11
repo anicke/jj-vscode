@@ -43,11 +43,10 @@ let state: State = {
 	expanded: new Set(), files: new Map(), selected: new Set(),
 };
 
-const header = el('header');
 const rowsEl = el('div', { id: 'rows', tabindex: '0' });
 const dropLabel = el('div', { id: 'drop-label' });
 const previewEl = el('div', { id: 'preview' });
-document.body.append(header, rowsEl, dropLabel, previewEl);
+document.body.append(rowsEl, dropLabel, previewEl);
 
 window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 	const msg = e.data;
@@ -68,7 +67,6 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 			focused: follow(state.focused),
 			anchor: follow(state.anchor),
 		};
-		renderHeader(msg.repositories, msg.repoRoot);
 		render(new Set(msg.highlight));
 		for (const id of state.expanded) {
 			vscode.postMessage({ type: 'expand', id });
@@ -80,21 +78,6 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 });
 
 // --- Rendering ------------------------------------------------------------------------------
-
-function renderHeader(repositories: { root: string; name: string }[], current: string): void {
-	header.replaceChildren();
-	if (repositories.length > 1) {
-		const select = el('select') as HTMLSelectElement;
-		for (const r of repositories) {
-			const option = el('option', { value: r.root }, r.name) as HTMLOptionElement;
-			option.selected = r.root === current;
-			select.append(option);
-		}
-		select.addEventListener('change', () => vscode.postMessage({ type: 'selectRepository', root: select.value }));
-		header.append(select);
-	}
-	header.style.display = repositories.length > 1 ? 'flex' : 'none';
-}
 
 function render(highlight = new Set<string>()): void {
 	if (state.commits.length === 0) {

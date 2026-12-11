@@ -6,7 +6,7 @@
 
 import * as crypto from 'crypto';
 import * as path from 'path';
-import { commands, Disposable, Uri, WebviewView, WebviewViewProvider, window } from 'vscode';
+import { commands, Disposable, l10n, QuickPickItem, Uri, WebviewView, WebviewViewProvider, window } from 'vscode';
 import { ChangeFileNode, ChangeNode } from './changesView';
 import { FromWebview, GraphCommit, ToWebview } from './graph/protocol';
 import { JjCommit } from './jj';
@@ -84,11 +84,6 @@ export class GraphView implements WebviewViewProvider, Disposable {
 				this.scriptLoaded = true;
 				this.postState();
 				break;
-			case 'selectRepository':
-				this.repositoryRoot = msg.root;
-				this.selected = [];
-				this.postState();
-				break;
 			case 'select':
 				this.selected = msg.ids;
 				break;
@@ -139,6 +134,30 @@ export class GraphView implements WebviewViewProvider, Disposable {
 		}
 	}
 
+	/** The title bar's repository picker (shown with more than one repository), like the SCM Graph's. */
+	async pickRepository(): Promise<void> {
+		const current = this.repository;
+		type Pick = QuickPickItem & { repository: Repository };
+		const picks: Pick[] = this.model.repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }));
+		// A QuickPick, not showQuickPick, so the shown repository starts out highlighted.
+		const quickPick = window.createQuickPick<Pick>();
+		quickPick.placeholder = l10n.t('Select a repository');
+		quickPick.matchOnDescription = true;
+		quickPick.items = picks;
+		quickPick.activeItems = picks.filter(p => p.repository === current);
+		const pick = await new Promise<Pick | undefined>(resolve => {
+			quickPick.onDidAccept(() => resolve(quickPick.selectedItems[0]));
+			quickPick.onDidHide(() => resolve(undefined));
+			quickPick.show();
+		});
+		quickPick.dispose();
+		if (pick && pick.repository !== current) {
+			this.repositoryRoot = pick.repository.root;
+			this.selected = [];
+			this.postState();
+		}
+	}
+
 	/** The state message for the current repository (also used by tests). */
 	buildState(): ToWebview {
 		const repository = this.repository;
@@ -147,7 +166,6 @@ export class GraphView implements WebviewViewProvider, Disposable {
 		return {
 			type: 'state',
 			repoRoot: repository?.root ?? '',
-			repositories: this.model.repositories.map(r => ({ root: r.root, name: path.basename(r.root) })),
 			commits: (repository?.log ?? []).map(toGraphCommit),
 			highlight,
 		};
@@ -155,6 +173,9 @@ export class GraphView implements WebviewViewProvider, Disposable {
 
 	private postState(): void {
 		if (this.view) {
+			// Which repository is shown, next to the view title, once there is a choice.
+			const repository = this.repository;
+			this.view.description = repository && this.model.repositories.length > 1 ? path.basename(repository.root) : undefined;
 			this.post(this.buildState());
 		}
 	}
