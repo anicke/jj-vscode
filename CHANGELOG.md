@@ -1,11 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.2.0
 
 - **Split a change** (`jj split`): whole files (Alt+J T for @, or *Split…* on any change in the
   graph), or selected lines (Alt+J Shift+T) in a file of @ or in any change's diff.
+- **Source Control**: shorter group headers ("Working Copy · w", "Parent · km · description"),
+  with jj's shortest unique change id prefix; the Working Copy group stays visible when @ is
+  empty.
+- **jj Changes graph**: changes connect to their nearest shown ancestor through elided
+  revisions (dashed), like `jj log`, instead of looking like children of unrelated changes;
+  lanes stay aligned under an expanded change's file list; change ids highlight jj's shortest
+  unique prefix; with several repositories, pick the one shown from the title bar. Undo/Redo
+  moved off its title bar (jj Operations has them).
 - **Bookmarks**: moving one backwards or sideways asks first again with jj 0.48 and later.
-- **Graph**: lanes stay aligned under an expanded change's file list.
 
 ## 0.1.0
 
