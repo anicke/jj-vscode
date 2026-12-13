@@ -233,6 +233,28 @@ export class Repository implements Disposable {
 		}
 	}
 
+	/**
+	 * Change the repository with jj. Saves all editors first (jj works on the files on disk:
+	 * unsaved edits would miss its snapshot) and refreshes afterwards, also when `fn` fails
+	 * part-way. Every mutation goes through here; `jj` is used directly only for reads.
+	 */
+	async run<T>(fn: (jj: JjRepository) => Promise<T>): Promise<T> {
+		await workspace.saveAll(false);
+		try {
+			return await fn(this.jj);
+		} finally {
+			await this.refresh();
+		}
+	}
+
+	/** Set repository-level jj config values. Not an operation, so the refresh is forced. */
+	async setConfig(values: Record<string, string>): Promise<void> {
+		for (const [name, value] of Object.entries(values)) {
+			await this.jj.setRepoConfig(name, value);
+		}
+		await this.refresh(true);
+	}
+
 	/** Resolve the symbolic `@-` (the base of @) using the last refreshed state. */
 	resolveRevision(rev: string): string | undefined {
 		if (rev === '@') {

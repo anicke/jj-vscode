@@ -68,9 +68,8 @@ export class DescriptionEditor implements Disposable {
 			return;
 		}
 		try {
-			await session.repository.jj.describe(session.target, description);
+			await session.repository.run(jj => jj.describe(session.target, description));
 			session.lastApplied = description;
-			await session.repository.refresh();
 			window.setStatusBarMessage(l10n.t('$(check) Described {0}', session.label), 4000);
 		} catch (err) {
 			this.logger.error(`describe ${session.target} failed: ${err}`);
