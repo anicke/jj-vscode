@@ -1,13 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.2.1
 
 - **Faster refreshes**: file events that don't change anything (e.g. build output in ignored
   folders) now cost one `jj` call instead of about ten; the graph's elided-revision edges take
-  one query instead of one per change; diff contents are cached per commit, so a diff no longer
-  runs `jj file show` twice and open diffs of fixed commits aren't re-read after every operation.
-  A full refresh needs about half the `jj` calls it did (@ with its parents, and the changed
-  files of several commits, in one query each; the trunk sync counts in one). Changed files are
+  one query instead of one per change, and none when the log shows the same changes as
+  before; diff contents are cached per commit, so a diff no longer runs `jj file show` twice
+  and open diffs of fixed commits aren't re-read after every operation. A full refresh needs
+  about half the `jj` calls it did (@ with its parents, and the changed files of several
+  commits, in one query each; the trunk sync counts in one). Changed files are
   cached per commit, so expanding changes in the graph or list after an operation only queries
   new commits; the graph keeps expanded file lists across updates and no longer redraws every
   row on a click. Undo no longer snapshots twice.

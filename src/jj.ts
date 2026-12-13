@@ -595,6 +595,11 @@ export class JjRepository {
 	private changesCache = new LruCache<JjFileChange[]>(CHANGES_CACHE_ENTRIES);
 	/** File contents by revision and path; never stale, as fileAt only takes fixed revisions. */
 	private contentCache = new LruCache<Buffer | undefined>(CONTENT_CACHE_ENTRIES, CONTENT_CACHE_BYTES, b => b?.byteLength ?? 0);
+	/**
+	 * getLog's last elided parents (commit id → elidedParents), for the set of shown commits in
+	 * `shown`. They depend only on that set (commit ids never change), so the same set reuses them.
+	 */
+	private lastElided: { shown: string; byCommit: Map<string, string[]> } | undefined;
 
 	constructor(private readonly jj: Jj, readonly root: string) { }
 
@@ -638,6 +643,13 @@ export class JjRepository {
 			return log;
 		}
 		const all = log.map(c => rev(c.commitId)).join('|');
+		const key = [...shown].sort().join(',');
+		if (this.lastElided?.shown === key) {
+			for (const c of elided) {
+				c.elidedParents = this.lastElided.byCommit.get(c.commitId) ?? [];
+			}
+			return log;
+		}
 		// For each, the nearest shown ancestors, minus those already reachable through a shown
 		// parent: `heads(L & ::parents) ~ parents`. Every path from a parent down to a shown
 		// ancestor lies in `L::parents`, so fetch that graph once and walk it here.
@@ -658,6 +670,7 @@ export class JjRepository {
 				c.elidedParents = lines(heads).filter(id => !c.parents.includes(id));
 			}
 		}
+		this.lastElided = { shown: key, byCommit: new Map(elided.map(c => [c.commitId, c.elidedParents])) };
 		return log;
 	}
 

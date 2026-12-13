@@ -173,6 +173,14 @@ test('getLog: parents outside the log resolve to the nearest shown ancestors', a
 	assert.deepEqual(byChange(ids.D).elidedParents, [a], 'D reaches A through hidden C and B');
 	assert.deepEqual(byChange(ids.F).elidedParents, [a], 'F reaches A through hidden E and B');
 	assert.deepEqual(byChange(ids.A).elidedParents, [], 'nothing shown below A');
+
+	// The same shown set again: the elided parents are reused, and fresh objects get them.
+	const again = await repo.getLog(`${ids.D} | ${ids.F} | ${ids.A}`, 10);
+	assert.deepEqual(again.find(c => c.changeId === ids.D)!.elidedParents, [a]);
+	// A different set is computed anew: with B shown, D and F reach B instead.
+	const withB = await repo.getLog(`${ids.D} | ${ids.F} | ${ids.B} | ${ids.A}`, 10);
+	const b = withB.find(c => c.changeId === ids.B)!.commitId;
+	assert.deepEqual(withB.find(c => c.changeId === ids.D)!.elidedParents, [b]);
 });
 
 test('nearestShownAncestors: heads of the shown ancestors, through hidden commits', () => {
