@@ -15,10 +15,10 @@ import {
 	ThemeColor, ThemeIcon, TreeDataProvider, TreeDragAndDropController, TreeItem, TreeItemCollapsibleState, TreeView,
 	Uri, window, l10n,
 } from 'vscode';
-import { JjCommit, JjFileChange } from './jj';
+import { baseRev, JjCommit, JjFileChange } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
-import { baseRev, diffSides, DiffSides } from './uri';
+import { diffSides, DiffSides } from './uri';
 import { statusLetter } from './status';
 import { firstLine, shortId } from './format';
 import { dispose } from './util';

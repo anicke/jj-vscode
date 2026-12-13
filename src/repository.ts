@@ -14,8 +14,7 @@ import { Disposable, Event, EventEmitter, FileSystemWatcher, LogOutputChannel, R
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { ChangeLog } from './changeLog';
-import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjOperation, JjRepository, SyncStatus } from './jj';
-import { baseRev } from './uri';
+import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjOperation, JjRepository, resolveRevision, SyncStatus } from './jj';
 import { anyEvent, dispose, filterEvent } from './util';
 import { computeUndoState, UndoState } from './undoStack';
 
@@ -170,19 +169,9 @@ export class Repository implements Disposable {
 		await this.refresh(true);
 	}
 
-	/** Resolve the symbolic `@-` (the base of @) using the last refreshed state. */
+	/** A symbolic revision (`@`, `@-`, `@--`) as of the last refresh; other revisions as is. */
 	resolveRevision(rev: string): string | undefined {
-		if (rev === '@') {
-			return this._workingCopy?.commitId;
-		}
-		if (rev === '@-') {
-			return this._workingCopy ? baseRev(this._workingCopy) : undefined;
-		}
-		if (rev === '@--') {
-			// The base of @- (only meaningful when @ has a single parent).
-			return this._parents.length === 1 ? baseRev(this._parents[0]) : undefined;
-		}
-		return rev;
+		return resolveRevision(rev, this._workingCopy, this._parents);
 	}
 
 	private eventuallyRefresh(force = false): void {

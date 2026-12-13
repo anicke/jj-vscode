@@ -10,6 +10,7 @@ import { spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { LruCache } from './lruCache';
 import type { FileStatus } from './status';
 import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseMode, type RebasePlacement } from './graph/layout';
 
@@ -81,6 +82,44 @@ export interface JjCommit {
 /** How to refer to a commit in a command: its change id, unless that is ambiguous. */
 export function ref(commit: Pick<JjCommit, 'changeId' | 'commitId' | 'divergent'>): string {
 	return commit.divergent ? commit.commitId : commit.changeId;
+}
+
+// --- Revisions ------------------------------------------------------------------------------
+// The revisions the extension reads files at (jj: URIs, see uri.ts):
+//   - a commit id;
+//   - `parents:<commit id>`: the auto-merged tree of that commit's parents, the diff base of a
+//     merge (jj has no revset for it);
+//   - symbolic `@`, `@-` (the base of @) and `@--` (the base of @-): resolved against the
+//     current state at read time, so open diffs of @ follow squashes and rebases.
+
+export type SymbolicRevision = '@' | '@-' | '@--';
+
+const PARENTS_PREFIX = 'parents:';
+
+/** The diff base of a commit: its parent's commit id, or the merged parents tree of a merge. */
+export function baseRev(commit: { commitId: string; parents: string[] }): string {
+	return commit.parents.length === 1 ? commit.parents[0] : `${PARENTS_PREFIX}${commit.commitId}`;
+}
+
+/** Whether `rev` points somewhere else after every operation (`@`, `@-`, `@--`). */
+export function isSymbolic(rev: string): rev is SymbolicRevision {
+	return rev === '@' || rev === '@-' || rev === '@--';
+}
+
+/** Whether `rev` is the merged parents tree of a commit (see baseRev). */
+export function isParentsTree(rev: string): boolean {
+	return rev.startsWith(PARENTS_PREFIX);
+}
+
+/** A symbolic revision as a commit id or parents tree, given @ and its parents; others as is. */
+export function resolveRevision(rev: string, workingCopy: JjCommit | undefined, parents: readonly JjCommit[]): string | undefined {
+	switch (rev) {
+		case '@': return workingCopy?.commitId;
+		case '@-': return workingCopy ? baseRev(workingCopy) : undefined;
+		// The base of @- (only meaningful when @ has a single parent).
+		case '@--': return parents.length === 1 ? baseRev(parents[0]) : undefined;
+		default: return rev;
+	}
 }
 
 export function rebaseArgs(mode: RebaseMode, sources: string[], placement: RebasePlacement, targets: string[]): string[] {
@@ -497,6 +536,10 @@ function execRaw(file: string, args: string[], cwd: string, binary: boolean, ext
 /** Commits whose changed files JjRepository keeps (oldest dropped first). */
 const CHANGES_CACHE_ENTRIES = 500;
 
+/** Bounds of the file content cache. */
+const CONTENT_CACHE_ENTRIES = 200;
+const CONTENT_CACHE_BYTES = 64 * 1024 * 1024;
+
 /** A full commit id (change ids use the letters k–z instead of hex digits). */
 function isCommitId(id: string): boolean {
 	return /^[0-9a-f]{40,}$/.test(id);
@@ -536,7 +579,9 @@ export class JjRepository {
 
 	private queue: Promise<unknown> = Promise.resolve();
 	/** Changed files by commit id. A commit's diff never changes, so entries never go stale. */
-	private changesCache = new Map<string, JjFileChange[]>();
+	private changesCache = new LruCache<JjFileChange[]>(CHANGES_CACHE_ENTRIES);
+	/** File contents by revision and path; never stale, as fileAt only takes fixed revisions. */
+	private contentCache = new LruCache<Buffer | undefined>(CONTENT_CACHE_ENTRIES, CONTENT_CACHE_BYTES, b => b?.byteLength ?? 0);
 
 	constructor(private readonly jj: Jj, readonly root: string) { }
 
@@ -614,20 +659,23 @@ export class JjRepository {
 
 	/** Files changed in each of `commitIds`, from the cache or one query for the rest. */
 	async getChangesOf(commitIds: string[]): Promise<Map<string, JjFileChange[]>> {
+		const query = (ids: string[]) =>
+			this.exec(['log', '--no-graph', '-r', ids.map(rev).join('|'), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }).then(parseFileChanges);
 		const missing = [...new Set(commitIds.filter(id => !this.changesCache.has(id)))];
-		if (missing.length > 0) {
-			const byCommit = parseFileChanges(await this.exec(['log', '--no-graph', '-r', missing.map(rev).join('|'), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
-			for (const id of missing) {
-				this.changesCache.set(id, byCommit.get(id) ?? []);
-			}
-			for (const id of this.changesCache.keys()) {
-				if (this.changesCache.size <= CHANGES_CACHE_ENTRIES) {
-					break;
-				}
-				this.changesCache.delete(id);
-			}
-		}
-		return new Map(commitIds.map(id => [id, this.changesCache.get(id) ?? []]));
+		const batch = missing.length > 0 ? query(missing) : undefined;
+		const entries = await Promise.all(commitIds.map(async id =>
+			[id, await this.changesCache.get(id, async () => (await (batch ?? query([id]))).get(id) ?? [])] as const));
+		return new Map(entries);
+	}
+
+	/**
+	 * A file at a commit id or parents tree (see Revisions), or undefined where it does not
+	 * exist. Cached: those revisions always have the same content.
+	 */
+	fileAt(revision: string, relPath: string): Promise<Buffer | undefined> {
+		return this.contentCache.get(`${revision}\0${relPath}`, () => isParentsTree(revision)
+			? this.parentTreeFile(revision.slice(PARENTS_PREFIX.length), relPath)
+			: this.show(revision, relPath));
 	}
 
 	/**

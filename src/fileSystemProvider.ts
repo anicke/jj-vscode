@@ -5,12 +5,13 @@
  *  Adapted from microsoft/vscode extensions/git/src/fileSystemProvider.ts: a read-only file
  *  system serving file contents at a jj revision (`jj file show`) for diff editors and quick
  *  diff. Submodule, index and empty-tree handling are gone; symbolic revisions are resolved
- *  through the repository's cached state, and contents are cached by the resolved commit.
+ *  through the repository's cached state; contents come from (and are cached by) JjRepository.fileAt.
  *--------------------------------------------------------------------------------------------*/
 
 import { workspace, Uri, Disposable, Event, EventEmitter, window, FileSystemProvider, FileChangeEvent, FileStat, FileType, FileChangeType, FileSystemError } from 'vscode';
 import { debounce, throttle } from './decorators';
-import { fromJjUri, JJ_SCHEME, PARENTS_PREFIX } from './uri';
+import { isSymbolic } from './jj';
+import { fromJjUri, JJ_SCHEME } from './uri';
 import { Model } from './model';
 import { filterEvent, eventToPromise, isDescendant, pathEquals, EmptyDisposable, relativePath } from './util';
 
@@ -22,21 +23,6 @@ interface CacheRow {
 const THREE_MINUTES = 1000 * 60 * 3;
 const FIVE_MINUTES = 1000 * 60 * 5;
 
-/** Bounds of the content cache (least recently used entries go first). */
-const CONTENT_CACHE_ENTRIES = 200;
-const CONTENT_CACHE_BYTES = 64 * 1024 * 1024;
-
-interface ContentEntry {
-	content: Promise<Uint8Array>;
-	/** Known once loaded. */
-	size: number;
-}
-
-/** Revisions like `@-`: what they point to changes with every operation. */
-function isSymbolic(rev: string): boolean {
-	return rev.startsWith('@');
-}
-
 export class JjFileSystemProvider implements FileSystemProvider {
 
 	private _onDidChangeFile = new EventEmitter<FileChangeEvent[]>();
@@ -46,13 +32,6 @@ export class JjFileSystemProvider implements FileSystemProvider {
 	waitForWindowFocus = true;
 	private changedRepositoryRoots = new Set<string>();
 	private cache = new Map<string, CacheRow>();
-	/**
-	 * File contents by repository, resolved revision and path. A commit id (or `parents:<id>`)
-	 * always has the same tree, so entries never go stale. Lets stat and readFile share one
-	 * `jj file show`, and makes re-reads after an operation free when `@-` did not move.
-	 */
-	private contents = new Map<string, ContentEntry>();
-	private contentBytes = 0;
 	private mtime = new Date().getTime();
 	private disposables: Disposable[] = [];
 
@@ -158,48 +137,8 @@ export class JjFileSystemProvider implements FileSystemProvider {
 			throw FileSystemError.FileNotFound();
 		}
 		const relPath = relativePath(repository.root, path);
-		return this.content(`${repository.root}\0${resolved}\0${relPath}`, async () => {
-			const content = resolved.startsWith(PARENTS_PREFIX)
-				? await repository.jj.parentTreeFile(resolved.slice(PARENTS_PREFIX.length), relPath)
-				: await repository.jj.show(resolved, relPath);
-			// A file that does not exist at the revision (added later) diffs against empty content.
-			return content ?? new Uint8Array(0);
-		});
-	}
-
-	private content(key: string, load: () => Promise<Uint8Array>): Promise<Uint8Array> {
-		const cached = this.contents.get(key);
-		if (cached) {
-			// Most recently used last.
-			this.contents.delete(key);
-			this.contents.set(key, cached);
-			return cached.content;
-		}
-		const entry: ContentEntry = { content: load(), size: 0 };
-		this.contents.set(key, entry);
-		entry.content.then(content => {
-			if (this.contents.get(key) === entry) {
-				entry.size = content.byteLength;
-				this.contentBytes += entry.size;
-				this.evictContents();
-			}
-		}, () => {
-			// Not cached: a later read tries again.
-			if (this.contents.get(key) === entry) {
-				this.contents.delete(key);
-			}
-		});
-		return entry.content;
-	}
-
-	private evictContents(): void {
-		for (const [key, entry] of this.contents) {
-			if (this.contents.size <= CONTENT_CACHE_ENTRIES && this.contentBytes <= CONTENT_CACHE_BYTES) {
-				break;
-			}
-			this.contents.delete(key);
-			this.contentBytes -= entry.size;
-		}
+		// A file that does not exist at the revision (added later) diffs against empty content.
+		return await repository.jj.fileAt(resolved, relPath) ?? new Uint8Array(0);
 	}
 
 	writeFile(): void {

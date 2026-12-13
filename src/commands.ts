@@ -7,7 +7,7 @@
 
 import * as path from 'path';
 import { commands, Disposable, env, Memento, QuickPickItem, QuickPickItemKind, Range, Selection, TextDocument, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
-import { BookmarkBackwardsError, GERRIT_COMMIT_TRAILERS, GerritUploadOptions, JjCommit, JjError, JjRepository, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { baseRev, BookmarkBackwardsError, GERRIT_COMMIT_TRAILERS, GerritUploadOptions, isParentsTree, JjCommit, JjError, JjRepository, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
 import { GraphView } from './graphView';
@@ -19,7 +19,7 @@ import { Resource } from './scmView';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
-import { baseRev, diffSides, fromJjUri, isJjUri, PARENTS_PREFIX, toJjUri } from './uri';
+import { diffSides, fromJjUri, isJjUri, toJjUri } from './uri';
 import { mergeCli } from './codeCli';
 import { firstLine, shortId } from './format';
 import { relativePath } from './util';
@@ -1106,7 +1106,7 @@ export class CommandCenter implements Disposable {
 		if (!repository) {
 			return undefined;
 		}
-		if (rev.startsWith(PARENTS_PREFIX)) {
+		if (isParentsTree(rev)) {
 			window.showInformationMessage(l10n.t('Select lines on the right side of the diff: that is the change being split.'));
 			return undefined;
 		}

@@ -13,10 +13,10 @@ import {
 	SourceControlResourceState, ThemeColor, Uri, workspace,
 } from 'vscode';
 import { firstLine, shortId } from './format';
-import { JjFileChange, JjFileStatus, SYNC_COUNT_CAP } from './jj';
+import { baseRev, JjFileChange, JjFileStatus, SYNC_COUNT_CAP } from './jj';
 import { Repository } from './repository';
 import { isBackgroundOperation, operationLabel } from './undoStack';
-import { baseRev, diffSides, DiffSides, toJjUri } from './uri';
+import { diffSides, DiffSides, toJjUri } from './uri';
 import { dispose, isDescendant } from './util';
 
 export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';
