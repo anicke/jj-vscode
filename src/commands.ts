@@ -12,7 +12,7 @@ import { mergeCli } from './codeCli';
 import { DescriptionEditor } from './descriptionEditor';
 import { shortId } from './format';
 import { GerritFlow } from './gerritFlow';
-import type { RebaseOp } from './graph/layout';
+import type { RebaseOp } from './graph/rebase';
 import { GraphView } from './graphView';
 import { baseRev, BookmarkBackwardsError, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { LineChange } from './lineDiff';
@@ -360,7 +360,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.change.new')
 	async newChange(node: ChangeNode): Promise<void> {
 		// With several changes selected this creates a merge of all of them.
-		const parents = this.selectionFor(node).map(n => ref(n.commit));
+		const parents = node.selection.map(n => ref(n.commit));
 		await this.ui.mutate(node.repository, l10n.t('Creating new change…'), jj => jj.new(parents));
 	}
 
@@ -372,7 +372,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.abandon')
 	async abandonChange(node: ChangeNode): Promise<void> {
-		const nodes = this.selectionFor(node).filter(n => !n.commit.immutable);
+		const nodes = node.selection.filter(n => !n.commit.immutable);
 		if (nodes.length === 0) {
 			return;
 		}
@@ -453,7 +453,7 @@ export class CommandCenter implements Disposable {
 	/** Context menu: pick a destination, then a rebase mode. */
 	@command('jj.change.rebase')
 	async rebaseChange(node: ChangeNode): Promise<void> {
-		const sources = this.selectionFor(node).map(n => n.commit);
+		const sources = node.selection.map(n => n.commit);
 		const repository = node.repository;
 		const sourceIds = new Set(sources.map(s => s.commitId));
 		type Pick = QuickPickItem & { commit?: JjCommit; revset?: boolean };
@@ -608,7 +608,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.push')
 	async pushChange(node: ChangeNode): Promise<void> {
-		const commits = this.selectionFor(node).map(n => n.commit);
+		const commits = node.selection.map(n => n.commit);
 		// Push existing bookmarks as they are; give bookmark-less changes a push-<id> bookmark.
 		const bookmarks = commits.flatMap(c => c.bookmarks);
 		const changes = commits.filter(c => c.bookmarks.length === 0).map(ref);
@@ -646,7 +646,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.gerritUpload')
 	async gerritUploadChange(node: ChangeNode): Promise<void> {
-		await this.gerrit.upload(node.repository, this.selectionFor(node).map(n => ref(n.commit)));
+		await this.gerrit.upload(node.repository, node.selection.map(n => ref(n.commit)));
 	}
 
 	@command('jj.change.openInGerrit')
@@ -765,11 +765,6 @@ export class CommandCenter implements Disposable {
 	}
 
 	// --- Helpers ------------------------------------------------------------------------------
-
-	/** The changes a command applies to: the selection of the view `node` came from. */
-	private selectionFor(node: ChangeNode): ChangeNode[] {
-		return node.origin === 'graph' ? this.graphView.selectionFor(node) : this.changesView.selectionFor(node);
-	}
 
 	/** The Source Control input box: the description `jj describe` and `jj commit` use. */
 	private inputBox(repository: Repository) {

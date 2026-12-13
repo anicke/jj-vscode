@@ -23,9 +23,19 @@ import { statusLetter } from './status';
 import { firstLine, shortId } from './format';
 import { dispose } from './util';
 
+/** A view that shows changes and lets several be selected (the list, or the graph). */
+export interface ChangeSelection {
+	/** The selected changes, or just `node` if it is not part of the selection. */
+	selectionFor(node: ChangeNode): ChangeNode[];
+}
+
 export class ChangeNode {
-	/** `origin` tells commands which view's selection applies. */
-	constructor(readonly repository: Repository, readonly commit: JjCommit, readonly origin: 'list' | 'graph' = 'list') { }
+	constructor(readonly repository: Repository, readonly commit: JjCommit, private readonly view?: ChangeSelection) { }
+
+	/** What a command on this change applies to: the selection of the view it came from. */
+	get selection(): ChangeNode[] {
+		return this.view?.selectionFor(this) ?? [this];
+	}
 }
 
 export class ChangeFileNode {
@@ -47,7 +57,7 @@ type Node = Repository | ChangeNode | ChangeFileNode;
 
 const MIME = 'application/vnd.code.tree.jj.changes';
 
-export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropController<Node>, Disposable {
+export class ChangesView implements ChangeSelection, TreeDataProvider<Node>, TreeDragAndDropController<Node>, Disposable {
 
 	readonly dragMimeTypes = [MIME];
 	readonly dropMimeTypes = [MIME];
@@ -103,7 +113,7 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 	}
 
 	private changesOf(repository: Repository): ChangeNode[] {
-		return repository.log.commits.map(c => new ChangeNode(repository, c));
+		return repository.log.commits.map(c => new ChangeNode(repository, c, this));
 	}
 
 	getTreeItem(element: Node): TreeItem {

@@ -12,7 +12,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { LruCache } from './lruCache';
 import type { FileStatus } from './status';
-import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseMode, type RebasePlacement } from './graph/layout';
+import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseMode, type RebasePlacement } from './graph/rebase';
 
 export type { RebaseMode, RebasePlacement };
 
@@ -82,6 +82,19 @@ export interface JjCommit {
 /** How to refer to a commit in a command: its change id, unless that is ambiguous. */
 export function ref(commit: Pick<JjCommit, 'changeId' | 'commitId' | 'divergent'>): string {
 	return commit.divergent ? commit.commitId : commit.changeId;
+}
+
+/**
+ * A mark on an operation, found again in its args (JjOperation.args): a config setting that
+ * has no effect, such as undoStack.ts's `jj-vscode.undo = "<id>"`.
+ */
+export interface OperationTag {
+	key: string;
+	value: string;
+}
+
+function tagArgs(tag: OperationTag | undefined): string[] {
+	return tag ? [`--config=${tag.key}=${JSON.stringify(tag.value)}`] : [];
 }
 
 // --- Revisions ------------------------------------------------------------------------------
@@ -1021,17 +1034,16 @@ export class JjRepository {
 	}
 
 	/**
-	 * `extraArgs` lets undo/redo tag the resulting operation (see undoStack.ts).
 	 * `repoOnly`: restore the repo and local bookmarks but keep remote-tracking bookmarks, so
 	 * undo never throws away what a later fetch brought in (`--what repo`).
 	 */
-	async restoreOperation(id: string, extraArgs: string[] = [], repoOnly = false): Promise<void> {
-		await this.exec([...extraArgs, 'op', 'restore', ...(repoOnly ? ['--what', 'repo'] : []), rev(id)]);
+	async restoreOperation(id: string, options: { repoOnly?: boolean; tag?: OperationTag } = {}): Promise<void> {
+		await this.exec([...tagArgs(options.tag), 'op', 'restore', ...(options.repoOnly ? ['--what', 'repo'] : []), rev(id)]);
 	}
 
 	/** Make @'s tree identical to `commitId`'s tree (keeps @'s description and parents). */
-	async restoreTreeFrom(commitId: string, extraArgs: string[] = []): Promise<void> {
-		await this.exec([...extraArgs, 'restore', '--from', rev(commitId), '--into', '@']);
+	async restoreTreeFrom(commitId: string, tag?: OperationTag): Promise<void> {
+		await this.exec([...tagArgs(tag), 'restore', '--from', rev(commitId), '--into', '@']);
 	}
 
 	/** The commit id of @ as of an operation (`undefined` = now, without snapshotting). */

@@ -11,7 +11,8 @@
  *--------------------------------------------------------------------------------------------*/
 
 import css from './graph.css';
-import { COLORS, GraphLayout, GraphRow, layout, previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/layout';
+import { COLORS, GraphLayout, GraphRow, layout } from '../graph/layout';
+import { previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/rebase';
 import { fromNow, shortId } from '../format';
 import { FromWebview, GraphCommit, GraphFile, rebaseCommand, ToWebview } from '../graph/protocol';
 import { statusLetter } from '../status';

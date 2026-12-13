@@ -21,12 +21,12 @@
  *  jj commands run in a terminal.
  *--------------------------------------------------------------------------------------------*/
 
-import type { JjOperation, JjRepository } from './jj';
+import type { JjOperation, JjRepository, OperationTag } from './jj';
 
 export type TagKind = 'undo' | 'redo';
 
-export function tagArg(kind: TagKind, groupId: string): string {
-	return `--config=jj-vscode.${kind}="${groupId}"`;
+function operationTag(kind: TagKind, groupId: string): OperationTag {
+	return { key: `jj-vscode.${kind}`, value: groupId };
 }
 
 const TAG_RE = /jj-vscode\.(undo|redo)=\\?"([0-9a-f]+)\\?"/;
@@ -144,23 +144,23 @@ export type ApplyResult = 'done' | 'wouldDiscardEdits';
  * @param discardEdits Proceed even when working-copy edits made since cannot be carried over.
  */
 export async function applyPlan(repo: JjRepository, plan: UndoPlan, discardEdits = false): Promise<ApplyResult> {
-	const tag = tagArg(plan.tag.kind, plan.tag.groupId);
+	const tag = operationTag(plan.tag.kind, plan.tag.groupId);
 	const current = await repo.workingCopyCommitAt(undefined);
 	const before = await repo.workingCopyCommitAt(plan.restoreTo);
 	const after = await repo.workingCopyCommitAt(plan.undoneThrough);
 
 	if (await repo.sameTree(before, after)) {
 		// The undone action did not change @'s tree, so the current tree carries over exactly.
-		await repo.restoreOperation(plan.restoreTo, [tag], true);
+		await repo.restoreOperation(plan.restoreTo, { repoOnly: true, tag });
 		if (!await repo.sameTree(current, before)) {
-			await repo.restoreTreeFrom(current, [tag]);
+			await repo.restoreTreeFrom(current, tag);
 		}
 		return 'done';
 	}
 
 	if (await repo.sameTree(current, after) || discardEdits) {
 		// No edits since the action (or the user accepted losing them from the working copy).
-		await repo.restoreOperation(plan.restoreTo, [tag], true);
+		await repo.restoreOperation(plan.restoreTo, { repoOnly: true, tag });
 		return 'done';
 	}
 

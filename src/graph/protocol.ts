@@ -5,7 +5,7 @@
 
 import { shortId } from '../format';
 import type { FileStatus } from '../status';
-import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseOp } from './layout';
+import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseOp } from './rebase';
 
 export interface GraphCommit {
 	/** Commit id (graph node id; parents refer to these). */

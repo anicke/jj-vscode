@@ -9,7 +9,8 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { fromNow } from '../format';
-import { layout, previewRebase, RebaseMode, RebasePlacement } from '../graph/layout';
+import { layout } from '../graph/layout';
+import { previewRebase, RebaseMode, RebasePlacement } from '../graph/rebase';
 import { Jj, JjCommit, JjRepository, Logger, nearestShownAncestors, ref } from '../jj';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
