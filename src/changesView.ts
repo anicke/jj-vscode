@@ -13,7 +13,7 @@ import * as path from 'path';
 import {
 	CancellationToken, commands, DataTransfer, DataTransferItem, Disposable, Event, EventEmitter, MarkdownString,
 	ThemeColor, ThemeIcon, TreeDataProvider, TreeDragAndDropController, TreeItem, TreeItemCollapsibleState, TreeView,
-	Uri, window, workspace, l10n,
+	Uri, window, l10n,
 } from 'vscode';
 import { JjCommit, JjFileChange } from './jj';
 import { Model } from './model';
@@ -72,8 +72,8 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 			this.treeView,
 			model.onDidOpenRepository(refresh),
 			model.onDidCloseRepository(refresh),
+			// Also fires after a jj.log.* setting change (the refresh it triggers is forced).
 			model.onDidChangeRepository(refresh),
-			workspace.onDidChangeConfiguration(e => e.affectsConfiguration('jj.log') && refresh()),
 		);
 	}
 

@@ -83,7 +83,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.refresh', { repository: true })
 	async refresh(repository: Repository): Promise<void> {
-		await repository.refresh();
+		await repository.refresh(true);
 	}
 
 	@command('jj.describe', { repository: true })
@@ -345,7 +345,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.op.refresh')
 	@command('jj.changes.refresh')
 	async refreshAll(): Promise<void> {
-		await Promise.all(this.model.repositories.map(r => r.refresh()));
+		await Promise.all(this.model.repositories.map(r => r.refresh(true)));
 	}
 
 	@command('jj.graph.selectRepository')
@@ -737,7 +737,7 @@ export class CommandCenter implements Disposable {
 		if (!current.commitTrailers) {
 			await this.offerChangeIdTrailers(repository, true);
 		}
-		await repository.refresh();
+		await repository.refresh(true);
 		window.showInformationMessage(l10n.t('Gerrit set up: uploads go to {0} → {1}. (Saved in this repository\'s jj config.)', remote, branch.trim()));
 	}
 
@@ -830,7 +830,7 @@ export class CommandCenter implements Disposable {
 			const save = l10n.t('Save as Default');
 			if (await window.showInformationMessage(l10n.t('Always upload this repository\'s changes to {0} → {1}?', remote, options.remoteBranch), save) === save) {
 				await this.saveGerritDefaults(repository, remote, options.remoteBranch);
-				await repository.refresh();
+				await repository.refresh(true);
 			}
 		}
 		if (!config.commitTrailers) {
@@ -906,7 +906,7 @@ export class CommandCenter implements Disposable {
 			add, ...(always ? [] : [never]));
 		if (choice === add) {
 			await repository.jj.setRepoConfig('templates.commit_trailers', GERRIT_COMMIT_TRAILERS);
-			await repository.refresh();
+			await repository.refresh(true);
 		} else if (choice === never) {
 			await this.workspaceState.update(key, true);
 		}

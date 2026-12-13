@@ -98,7 +98,7 @@ export class Repository implements Disposable {
 	readonly parentGroup: SourceControlResourceGroup;
 
 	private _onDidChange = new EventEmitter<void>();
-	/** Fires after every refresh that observed a new operation. */
+	/** Fires after every refresh that observed a new operation, or was forced (see refresh). */
 	readonly onDidChange: Event<void> = this._onDidChange.event;
 
 	private _workingCopy: JjCommit | undefined;
@@ -141,6 +141,13 @@ export class Repository implements Disposable {
 
 	private lastDescription: string | undefined;
 	private lastOperationId: string | undefined;
+	/** `.jj/repo/op_heads/heads`: one file per current operation head, named by its id. */
+	private readonly opHeads: string | undefined;
+	/** The op heads seen by the last full refresh. */
+	private lastOpHeads: string | undefined;
+	/** The next refresh must re-read everything, even without a new operation (first, config…). */
+	private forceRefresh = true;
+	private disposed = false;
 	private disposables: Disposable[] = [];
 
 	constructor(readonly jj: JjRepository, private readonly logger: LogOutputChannel) {
@@ -173,11 +180,22 @@ export class Repository implements Disposable {
 		this.disposables.push(fileWatcher, onFileChange(() => this.eventuallyRefresh()));
 
 		// New operations from anywhere (e.g. `jj` in a terminal) move the op heads.
-		const opHeads = this.opHeadsDir();
-		if (opHeads) {
-			const opWatcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(opHeads), '*'));
+		this.opHeads = this.opHeadsDir();
+		if (this.opHeads) {
+			const opWatcher = workspace.createFileSystemWatcher(new RelativePattern(Uri.file(this.opHeads), '*'));
 			this.disposables.push(opWatcher, onAnyChange(opWatcher)(() => this.eventuallyRefresh()));
 		}
+
+		// jj config (e.g. gerrit.*) can change without an operation: watch the config files.
+		void this.jj.configPaths().then(paths => {
+			const watchers = paths.map(p => workspace.createFileSystemWatcher(new RelativePattern(Uri.file(path.dirname(p)), path.basename(p))));
+			const listeners = watchers.map(w => onAnyChange(w)(() => this.eventuallyRefresh(true)));
+			if (this.disposed) {
+				dispose([...watchers, ...listeners]);
+			} else {
+				this.disposables.push(...watchers, ...listeners);
+			}
+		});
 
 		this.autoFetcher = new AutoFetcher(this, this.logger);
 		this.disposables.push(this.autoFetcher);
@@ -186,7 +204,7 @@ export class Repository implements Disposable {
 		this.disposables.push(workspace.onDidChangeConfiguration(e => {
 			if (e.affectsConfiguration('jj')) {
 				this.updateAcceptInput();
-				this.refresh();
+				this.refresh(true);
 			}
 		}));
 	}
@@ -235,20 +253,51 @@ export class Repository implements Disposable {
 		return rev;
 	}
 
+	private eventuallyRefresh(force = false): void {
+		this.forceRefresh ||= force;
+		this.debouncedRefresh();
+	}
+
 	@debounce(500)
-	private eventuallyRefresh(): void {
-		this.refresh();
+	private debouncedRefresh(): void {
+		void this.refresh();
 	}
 
 	/**
-	 * Re-read state. The first query snapshots the working copy (at most one snapshot per
-	 * refresh); everything after it runs with --ignore-working-copy.
+	 * Re-read state. Cheap when nothing happened: it snapshots the working copy and stops if
+	 * that created no operation (file events for ignored files, our own commands' op heads).
+	 * `force` re-reads everything anyway: for changes that are not operations (settings, jj
+	 * config, a manual Refresh).
+	 */
+	refresh(force = false): Promise<void> {
+		this.forceRefresh ||= force;
+		return this.throttledRefresh();
+	}
+
+	/** The current op heads (normally one), read from disk without running jj. */
+	private readOpHeads(): string | undefined {
+		try {
+			return this.opHeads ? fs.readdirSync(this.opHeads).sort().join(',') : undefined;
+		} catch {
+			return undefined;
+		}
+	}
+
+	/**
+	 * The first query snapshots the working copy (at most one snapshot per refresh);
+	 * everything after it runs with --ignore-working-copy.
 	 */
 	@throttle
-	async refresh(): Promise<void> {
+	private async throttledRefresh(): Promise<void> {
+		const force = this.forceRefresh;
+		this.forceRefresh = false;
 		try {
 			const config = workspace.getConfiguration('jj', Uri.file(this.root));
 			const workingCopy = await this.jj.getWorkingCopy();
+			const opHeads = this.readOpHeads();
+			if (!force && opHeads !== undefined && opHeads === this.lastOpHeads) {
+				return; // no new operation since the last full refresh: nothing to re-read
+			}
 			const parents = await this.jj.getCommits(workingCopy.parents.join('|'));
 			const changes = await this.jj.getChanges(workingCopy.commitId);
 			const showParent = config.get<boolean>('showParentChanges', true) && parents.length === 1 && !parents[0].immutable;
@@ -284,16 +333,19 @@ export class Repository implements Disposable {
 			this.sourceControl.count = changes.length;
 
 			this._resources = new Map(wcResources.map(r => [r.resourceUri.fsPath, r]));
+			this.lastOpHeads = opHeads;
 
 			this.updateInputBox(workingCopy);
 			this.updateStatusBar();
 
-			if (operations[0]?.id !== this.lastOperationId) {
+			// A forced refresh may show a different log (jj.log.* settings) without a new operation.
+			if (force || operations[0]?.id !== this.lastOperationId) {
 				this.lastOperationId = operations[0]?.id;
 				this._onDidChange.fire();
 			}
 			this._onDidRefresh.fire();
 		} catch (err) {
+			this.forceRefresh ||= force;
 			this.logger.error(`Refresh failed for ${this.root}: ${err}`);
 		}
 	}
@@ -376,6 +428,7 @@ export class Repository implements Disposable {
 	}
 
 	dispose(): void {
+		this.disposed = true;
 		this.disposables = dispose(this.disposables);
 	}
 }

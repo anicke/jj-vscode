@@ -479,6 +479,32 @@ function execRaw(file: string, args: string[], cwd: string, binary: boolean, ext
 
 // --- Repository -----------------------------------------------------------------------------
 
+/** Most commits getLog fetches to connect elided parents in one query (see there). */
+const ELIDED_GRAPH_CAP = 10_000;
+
+/**
+ * `heads(shown & ::starts)` within `graph` (commit id → parent ids): the shown ancestors of
+ * `starts` (inclusive) that are not ancestors of another of them. `graph` must hold every
+ * commit on the paths between them; ids outside it are dead ends.
+ */
+export function nearestShownAncestors(starts: string[], shown: ReadonlySet<string>, graph: ReadonlyMap<string, string[]>): string[] {
+	const reach = (from: string[]): Set<string> => {
+		const seen = new Set<string>();
+		const stack = [...from];
+		while (stack.length) {
+			const id = stack.pop()!;
+			if (!seen.has(id)) {
+				seen.add(id);
+				stack.push(...graph.get(id) ?? []);
+			}
+		}
+		return seen;
+	};
+	const hits = [...reach(starts)].filter(id => shown.has(id));
+	const belowHits = reach(hits.flatMap(id => graph.get(id) ?? []));
+	return hits.filter(id => !belowHits.has(id));
+}
+
 /**
  * A jj workspace. All commands go through a single queue: running jj commands concurrently
  * against the same repo creates divergent operations, so even reads are serialized.
@@ -516,12 +542,29 @@ export class JjRepository {
 		const r = revset ? ['-r', revset] : [];
 		const log = parseCommits(await this.exec(['log', '--no-graph', ...r, '-n', String(limit), '-T', COMMIT_TEMPLATE], { ignoreWorkingCopy: true }));
 		const shown = new Set(log.map(c => c.commitId));
+		const elided = log.filter(c => c.parents.some(p => !shown.has(p)));
+		if (elided.length === 0) {
+			return log;
+		}
 		const all = log.map(c => rev(c.commitId)).join('|');
-		for (const c of log) {
-			if (c.parents.some(p => !shown.has(p))) {
-				// The nearest shown ancestors, minus those already reachable through a shown parent.
-				const out = await this.exec(['log', '--no-graph', '-r', `heads((${all}) & ::(${c.parents.map(rev).join('|')}))`, '-T', 'commit_id ++ "\\n"'], { ignoreWorkingCopy: true });
-				c.elidedParents = lines(out).filter(id => !c.parents.includes(id));
+		// For each, the nearest shown ancestors, minus those already reachable through a shown
+		// parent: `heads(L & ::parents) ~ parents`. Every path from a parent down to a shown
+		// ancestor lies in `L::parents`, so fetch that graph once and walk it here.
+		const targets = [...new Set(elided.flatMap(c => c.parents))].map(rev).join('|');
+		const out = await this.exec(['log', '--no-graph', '-r', `(${all})::(${targets})`, '-n', String(ELIDED_GRAPH_CAP),
+			'-T', 'commit_id ++ "\\t" ++ parents.map(|p| p.commit_id()).join(",") ++ "\\n"'], { ignoreWorkingCopy: true });
+		const graph = new Map(lines(out).map(l => {
+			const [id, parents] = l.split('\t');
+			return [id, parents ? parents.split(',') : []] as [string, string[]];
+		}));
+		for (const c of elided) {
+			if (graph.size < ELIDED_GRAPH_CAP) {
+				c.elidedParents = nearestShownAncestors(c.parents, shown, graph).filter(id => !c.parents.includes(id));
+			} else {
+				// A huge span between shown commits (e.g. a revset with both root() and trunk()):
+				// let jj compute it per commit instead of transferring the whole history.
+				const heads = await this.exec(['log', '--no-graph', '-r', `heads((${all}) & ::(${c.parents.map(rev).join('|')}))`, '-T', 'commit_id ++ "\\n"'], { ignoreWorkingCopy: true });
+				c.elidedParents = lines(heads).filter(id => !c.parents.includes(id));
 			}
 		}
 		return log;
@@ -798,6 +841,19 @@ export class JjRepository {
 			reviewUrl: str('gerrit.review-url')?.replace(/\/+$/, ''),
 			commitTrailers: str('templates.commit_trailers'),
 		};
+	}
+
+	/** The user and repository config files (either may not exist yet). */
+	async configPaths(): Promise<string[]> {
+		const paths: string[] = [];
+		for (const level of ['--user', '--repo']) {
+			try {
+				paths.push((await this.exec(['config', 'path', level], { ignoreWorkingCopy: true })).trim());
+			} catch {
+				// e.g. no user config location on this system
+			}
+		}
+		return paths.filter(Boolean);
 	}
 
 	async setRepoConfig(name: string, value: string): Promise<void> {

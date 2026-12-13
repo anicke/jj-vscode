@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Faster refreshes**: file events that don't change anything (e.g. build output in ignored
+  folders) now cost one `jj` call instead of about ten; the graph's elided-revision edges take
+  one query instead of one per change; diff contents are cached per commit, so a diff no longer
+  runs `jj file show` twice and open diffs of fixed commits aren't re-read after every operation.
+- **Fixed**: changing `jj.log.revset` / `jj.log.limit` now updates the graph (and the list no
+  longer shows the old log); jj config edited outside VS Code (e.g. `gerrit.*`) is picked up.
+
 ## 0.2.0
 
 - **Split a change** (`jj split`): whole files (Alt+J T for @, or *Split…* on any change in the

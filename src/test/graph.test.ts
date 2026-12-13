@@ -9,7 +9,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { layout, previewRebase, RebaseMode, RebasePlacement } from '../graph/layout';
-import { Jj, JjCommit, JjRepository, Logger, ref } from '../jj';
+import { Jj, JjCommit, JjRepository, Logger, nearestShownAncestors, ref } from '../jj';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
 
@@ -171,4 +171,27 @@ test('getLog: parents outside the log resolve to the nearest shown ancestors', a
 	assert.deepEqual(byChange(ids.D).elidedParents, [a], 'D reaches A through hidden C and B');
 	assert.deepEqual(byChange(ids.F).elidedParents, [a], 'F reaches A through hidden E and B');
 	assert.deepEqual(byChange(ids.A).elidedParents, [], 'nothing shown below A');
+});
+
+test('nearestShownAncestors: heads of the shown ancestors, through hidden commits', () => {
+	// Shown: X, A, B, M. Hidden: h1, h2, h3.   X ← h1 ← A ← h2 ← B
+	//                                           X ← h3 ← M ← B   (M is a shown parent of X)
+	const graph = new Map(Object.entries({
+		h1: ['A'], A: ['h2'], h2: ['B'], B: [],
+		h3: ['M'], M: ['B'],
+	}));
+	const shown = new Set(['X', 'A', 'B', 'M']);
+	assert.deepEqual(nearestShownAncestors(['h1'], shown, graph), ['A'], 'B is below A');
+	assert.deepEqual(nearestShownAncestors(['h1', 'h3'], shown, graph).sort(), ['A', 'M']);
+	assert.deepEqual(nearestShownAncestors(['h1', 'M'], shown, graph).sort(), ['A', 'M'], 'a shown parent counts itself');
+	assert.deepEqual(nearestShownAncestors(['outside'], shown, graph), [], 'ids outside the graph are dead ends');
+});
+
+test('getLog: elided parents with a shown parent and nested shown ancestors', async () => {
+	const { repo, ids } = await fixture();
+	// D's parent C is shown; F reaches B through hidden E, and A is below B (not a head).
+	const log = await repo.getLog(`${ids.D} | ${ids.C} | ${ids.F} | ${ids.B} | ${ids.A}`, 10);
+	const byChange = (id: string) => log.find(c => c.changeId === id)!;
+	assert.deepEqual(byChange(ids.D).elidedParents, []);
+	assert.deepEqual(byChange(ids.F).elidedParents, [byChange(ids.B).commitId]);
 });
