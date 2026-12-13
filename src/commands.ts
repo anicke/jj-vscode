@@ -14,7 +14,8 @@ import { GraphView } from './graphView';
 import type { RebaseOp } from './graph/layout';
 import { Model, pickRepository, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
-import { Repository, Resource } from './repository';
+import { Repository } from './repository';
+import { Resource } from './scmView';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
@@ -89,7 +90,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.describe', { repository: true })
 	async describe(repository: Repository): Promise<void> {
-		const message = repository.sourceControl.inputBox.value;
+		const message = this.inputBox(repository).value;
 		if (!message.trim() && !await this.confirm(l10n.t('Clear the description of the working-copy change?'), l10n.t('Clear Description'))) {
 			return;
 		}
@@ -98,7 +99,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.commit', { repository: true })
 	async commit(repository: Repository): Promise<void> {
-		let message = repository.sourceControl.inputBox.value;
+		let message = this.inputBox(repository).value;
 		if (!message.trim()) {
 			message = await window.showInputBox({ prompt: l10n.t('Description for the change being committed'), ignoreFocusOut: true }) ?? '';
 			if (!message.trim()) {
@@ -107,13 +108,13 @@ export class CommandCenter implements Disposable {
 		}
 		await this.mutate(repository, l10n.t('Committing…'), jj => jj.commit(message));
 		// The new @ is empty and undescribed; start the input box fresh.
-		repository.sourceControl.inputBox.value = '';
+		this.inputBox(repository).value = '';
 	}
 
 	@command('jj.new', { repository: true })
 	async new(repository: Repository): Promise<void> {
 		await this.mutate(repository, l10n.t('Creating new change…'), jj => jj.new());
-		repository.sourceControl.inputBox.value = '';
+		this.inputBox(repository).value = '';
 	}
 
 	/** Describe @ in an editor tab (multi-line), like `jj describe` without -m. */
@@ -234,7 +235,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.restoreAll', { repository: true })
 	async restoreAll(repository: Repository): Promise<void> {
-		await this.restoreResources(repository, '@', repository.workingCopyGroup.resourceStates as Resource[]);
+		await this.restoreResources(repository, '@', this.model.scmView(repository).workingCopyGroup.resourceStates as Resource[]);
 	}
 
 	private async restoreResources(repository: Repository, revision: '@' | '@-', resources: Resource[]): Promise<void> {
@@ -1245,6 +1246,11 @@ export class CommandCenter implements Disposable {
 		}
 	}
 
+	/** The Source Control input box: the description `jj describe` and `jj commit` use. */
+	private inputBox(repository: Repository) {
+		return this.model.scmView(repository).sourceControl.inputBox;
+	}
+
 	private withProgress<T>(title: string, fn: () => Promise<T>): Promise<T> {
 		return Promise.resolve(window.withProgress({ location: ProgressLocation.SourceControl, title }, fn));
 	}
@@ -1255,7 +1261,7 @@ export class CommandCenter implements Disposable {
 		}
 		if (arg && typeof arg === 'object' && 'resourceStates' in arg) {
 			// A resource group header (scm/resourceGroup/context).
-			return this.model.repositories.find(r => [r.workingCopyGroup, r.parentGroup, r.conflictsGroup].includes(arg as never));
+			return this.model.repositoryOfScm(arg);
 		}
 		if (arg && typeof arg === 'object' && 'rootUri' in arg) {
 			return this.model.getRepository((arg as SourceControl).rootUri);

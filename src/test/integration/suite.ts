@@ -12,7 +12,7 @@ import * as vscode from 'vscode';
 import { commands, extensions, Range, Selection, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
-import { Resource } from '../../repository';
+import { Resource } from '../../scmView';
 import { fromJjUri, toJjUri } from '../../uri';
 
 async function waitFor<T>(what: string, fn: () => T | undefined | false, timeoutMs = 15000): Promise<T> {
@@ -34,9 +34,9 @@ const test = (name: string, fn: (api: TestApi) => Promise<void>) => tests.push([
 
 test('opens the repository and lists the working-copy change', async ({ model }) => {
 	const repository = await waitFor('repository', () => model.repositories[0]);
-	await waitFor('working copy resources', () => repository.workingCopyGroup.resourceStates.length > 0);
-	assert.deepEqual(repository.workingCopyGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath)), ['A.txt']);
-	assert.deepEqual(repository.parentGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath)), ['C.txt']);
+	await waitFor('working copy resources', () => model.scmView(repository).workingCopyGroup.resourceStates.length > 0);
+	assert.deepEqual(model.scmView(repository).workingCopyGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath)), ['A.txt']);
+	assert.deepEqual(model.scmView(repository).parentGroup.resourceStates.map(r => path.basename(r.resourceUri.fsPath)), ['C.txt']);
 });
 
 test('jj: URIs serve file contents at a revision (quick diff base)', async ({ model }) => {
@@ -70,7 +70,7 @@ test('move up (rebase) through the command, then undo it', async ({ model, chang
 	await commands.executeCommand('jj.change.moveUp', a);
 	await waitFor('rebased order', () => order().join() === 'C,A,B');
 
-	await commands.executeCommand('jj.undo', repository.sourceControl);
+	await commands.executeCommand('jj.undo', model.scmView(repository).sourceControl);
 	await waitFor('original order after undo', () => order().join() === 'C,B,A');
 
 	// The working-copy edit survived rebase + undo.
@@ -80,8 +80,8 @@ test('move up (rebase) through the command, then undo it', async ({ model, chang
 
 test('describe from the SCM input box', async ({ model }) => {
 	const repository = model.repositories[0];
-	repository.sourceControl.inputBox.value = 'hello from vscode';
-	await commands.executeCommand('jj.describe', repository.sourceControl);
+	model.scmView(repository).sourceControl.inputBox.value = 'hello from vscode';
+	await commands.executeCommand('jj.describe', model.scmView(repository).sourceControl);
 	await waitFor('description', () => repository.workingCopy?.description === 'hello from vscode\n');
 });
 
@@ -101,7 +101,7 @@ test('resolve a conflict in the merge editor (code --wait --merge, via jj resolv
 	await jj.rebase('source', [ctwo.changeId], 'onto', [cbase.changeId]);
 	await jj.edit(ctwo.changeId);
 	await repository.refresh();
-	const conflict = await waitFor('conflict resource', () => repository.conflictsGroup.resourceStates[0] as Resource | undefined);
+	const conflict = await waitFor('conflict resource', () => model.scmView(repository).conflictsGroup.resourceStates[0] as Resource | undefined);
 
 	const resolving = commands.executeCommand('jj.resolve', conflict);
 
@@ -121,7 +121,7 @@ test('resolve a conflict in the merge editor (code --wait --merge, via jj resolv
 	await window.tabGroups.close(tab);
 
 	await resolving;
-	await waitFor('conflict gone', () => repository.conflictsGroup.resourceStates.length === 0);
+	await waitFor('conflict gone', () => model.scmView(repository).conflictsGroup.resourceStates.length === 0);
 	assert.equal(fs.readFileSync(file, 'utf8'), 'merged by test\n');
 	assert.ok(!repository.workingCopy?.conflict);
 });
@@ -150,7 +150,7 @@ test('move selected lines to the parent, then discard the rest from the editor',
 	await commands.executeCommand('jj.discardSelectedRanges');
 	assert.equal(fs.readFileSync(file, 'utf8'), '1\nTWO\n3\n4\n5\n');
 	await repository.refresh();
-	assert.deepEqual(repository.workingCopyGroup.resourceStates.length, 0, 'nothing left in @');
+	assert.deepEqual(model.scmView(repository).workingCopyGroup.resourceStates.length, 0, 'nothing left in @');
 });
 
 test('askpass: git credential prompts during fetch are answered from a VS Code input box', async ({ model }) => {
@@ -223,7 +223,7 @@ test('quick diff base for a merge working copy is the merged parents tree', asyn
 	const base = Buffer.from(await workspace.fs.readFile(toJjUri(Uri.file(f), '@-'))).toString();
 	assert.equal(base, 'ONE\n2\n3\n');
 	// And the SCM resource's diff has a left side (it had none for merges before).
-	const resource = await waitFor('resource', () => repository.workingCopyGroup.resourceStates.find(r => r.resourceUri.fsPath === f) as Resource | undefined);
+	const resource = await waitFor('resource', () => model.scmView(repository).workingCopyGroup.resourceStates.find(r => r.resourceUri.fsPath === f) as Resource | undefined);
 	assert.ok(resource.diffUris.left, 'diff has a base for a merge');
 });
 
@@ -257,8 +257,8 @@ test('graph view: state, a drop (rebase message), and webview context-menu comma
 	const g2 = find('g2');
 	await commands.executeCommand('jj.change.new', { webviewSection: 'change', repoRoot: repository.root, commitId: g2.commitId });
 	await waitFor('new change on g2', () => repository.workingCopy?.parents[0] === g2.commitId);
-	await commands.executeCommand('jj.undo', repository.sourceControl);
-	await commands.executeCommand('jj.undo', repository.sourceControl);
+	await commands.executeCommand('jj.undo', model.scmView(repository).sourceControl);
+	await commands.executeCommand('jj.undo', model.scmView(repository).sourceControl);
 	await waitFor('undo the new and the rebase', () => order().join() === 'g3,g2,g1');
 });
 
@@ -301,7 +301,7 @@ test('gerrit: upload a change, submit it on the server, fetch, clean up the land
 
 		// Gerrit submits it: the uploaded commit becomes main on the server.
 		execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', 'refs/for/main']);
-		await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+		await commands.executeCommand('jj.git.fetch', model.scmView(repository).sourceControl);
 		await waitFor('submitted change cleaned up', () =>
 			!repository.log.commits.some(c => c.changeId === change.changeId && !c.immutable), 20000);
 		assert.ok(answers.some(a => a.includes('submitted in Gerrit')), `asked about cleanup: ${JSON.stringify(answers)}`);
@@ -349,10 +349,10 @@ test('keybinding path (no arguments): jj new, squash all, describe in editor, Ct
 	assert.equal(parent.changeId, before);
 	assert.equal((await jj.show(parent.commitId, 'keys.txt'))?.toString(), 'one\ntwo\n');
 	await repository.refresh();
-	assert.equal(repository.workingCopyGroup.resourceStates.length, 0, '@ is empty after squash');
-	assert.equal(repository.workingCopyGroup.hideWhenEmpty, undefined, 'Working Copy stays visible when empty');
-	assert.equal(repository.workingCopyGroup.contextValue, 'empty', 'header actions hidden when empty');
-	assert.equal(repository.workingCopyGroup.label, `Working Copy · ${repository.workingCopy!.changeIdPrefix}`);
+	assert.equal(model.scmView(repository).workingCopyGroup.resourceStates.length, 0, '@ is empty after squash');
+	assert.equal(model.scmView(repository).workingCopyGroup.hideWhenEmpty, undefined, 'Working Copy stays visible when empty');
+	assert.equal(model.scmView(repository).workingCopyGroup.contextValue, 'empty', 'header actions hidden when empty');
+	assert.equal(model.scmView(repository).workingCopyGroup.label, `Working Copy · ${repository.workingCopy!.changeIdPrefix}`);
 
 	// Alt+J D
 	await commands.executeCommand('jj.describeInEditor');
@@ -362,22 +362,22 @@ test('keybinding path (no arguments): jj new, squash all, describe in editor, Ct
 	// jj.inputBox.acceptAction switches what Ctrl+Enter runs.
 	const config = workspace.getConfiguration('jj');
 	await config.update('inputBox.acceptAction', 'commit', vscode.ConfigurationTarget.Global);
-	await waitFor('accept = commit', () => repository.sourceControl.acceptInputCommand?.command === 'jj.commit');
+	await waitFor('accept = commit', () => model.scmView(repository).sourceControl.acceptInputCommand?.command === 'jj.commit');
 	await config.update('inputBox.acceptAction', undefined, vscode.ConfigurationTarget.Global);
-	await waitFor('accept = describe', () => repository.sourceControl.acceptInputCommand?.command === 'jj.describe');
+	await waitFor('accept = describe', () => model.scmView(repository).sourceControl.acceptInputCommand?.command === 'jj.describe');
 });
 
 test('fetch: status bar sync item; silent auto-fetch never prompts and pauses; manual fetch resumes', async ({ model }) => {
 	const repository = model.repositories[0];
 	const jjBin = process.env.JJ_PATH || 'jj';
-	const syncItem = () => repository.sourceControl.statusBarCommands?.find(c => c.command === 'jj.git.fetch');
+	const syncItem = () => model.scmView(repository).sourceControl.statusBarCommands?.find(c => c.command === 'jj.git.fetch');
 
 	// `origin` (from the Gerrit test) has a main bookmark, so there is a trunk to compare with.
-	await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+	await commands.executeCommand('jj.git.fetch', model.scmView(repository).sourceControl);
 	await waitFor('sync item', () => syncItem());
 	// Clicking the change id opens the description editor (it used to run jj describe with the
 	// input box's contents).
-	assert.equal(repository.sourceControl.statusBarCommands?.[0].command, 'jj.describeInEditor');
+	assert.equal(model.scmView(repository).sourceControl.statusBarCommands?.[0].command, 'jj.describeInEditor');
 	assert.match(syncItem()!.title, /^\$\(sync\) \d+↓ \d+↑$/);
 
 	// A remote that demands credentials, fetched in the background.
@@ -404,7 +404,7 @@ test('fetch: status bar sync item; silent auto-fetch never prompts and pauses; m
 	}
 
 	// A successful manual fetch resumes it.
-	await commands.executeCommand('jj.git.fetch', repository.sourceControl);
+	await commands.executeCommand('jj.git.fetch', model.scmView(repository).sourceControl);
 	await waitFor('auto-fetch resumed', () => !repository.autoFetcher.pausedReason);
 	await config.update('autofetch', undefined, vscode.ConfigurationTarget.Global);
 });

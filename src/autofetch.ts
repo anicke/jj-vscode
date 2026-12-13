@@ -5,7 +5,7 @@
  *  a failure until a manual fetch succeeds.
  *--------------------------------------------------------------------------------------------*/
 
-import { Disposable, LogOutputChannel, Uri, window, workspace } from 'vscode';
+import { Disposable, Event, EventEmitter, LogOutputChannel, Uri, window, workspace } from 'vscode';
 import type { Repository } from './repository';
 import { eventToPromise, filterEvent } from './util';
 
@@ -16,6 +16,10 @@ export class AutoFetcher implements Disposable {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private disposed = false;
 	private disposables: Disposable[] = [];
+
+	private _onDidChange = new EventEmitter<void>();
+	/** Fires when `pausedReason` changes. */
+	readonly onDidChange: Event<void> = this._onDidChange.event;
 
 	/** Set when the last background fetch failed; cleared by a successful fetch. */
 	pausedReason: string | undefined;
@@ -72,7 +76,7 @@ export class AutoFetcher implements Disposable {
 			// Most failures (credentials, network, no remote) won't fix themselves; stop trying
 			// until a manual fetch works.
 			this.pausedReason = reason;
-			this.repository.updateStatusBar();
+			this._onDidChange.fire();
 			return false;
 		} finally {
 			clearTimeout(timeout);
@@ -83,7 +87,7 @@ export class AutoFetcher implements Disposable {
 	resume(): void {
 		if (this.pausedReason) {
 			this.pausedReason = undefined;
-			this.repository.updateStatusBar();
+			this._onDidChange.fire();
 		}
 	}
 
@@ -91,5 +95,6 @@ export class AutoFetcher implements Disposable {
 		this.disposed = true;
 		clearTimeout(this.timer);
 		this.disposables.forEach(d => d.dispose());
+		this._onDidChange.dispose();
 	}
 }

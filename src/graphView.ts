@@ -127,7 +127,7 @@ export class GraphView implements WebviewViewProvider, Disposable {
 			case 'undo':
 			case 'redo':
 				if (repository) {
-					await commands.executeCommand(msg.type === 'undo' ? 'jj.undo' : 'jj.redo', repository.sourceControl);
+					await commands.executeCommand(msg.type === 'undo' ? 'jj.undo' : 'jj.redo', Uri.file(repository.root));
 				}
 				break;
 		}

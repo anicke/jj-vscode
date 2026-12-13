@@ -9,6 +9,8 @@
 import { Disposable, Event, EventEmitter, FileDecoration, FileDecorationProvider, Uri, window } from 'vscode';
 import { Model } from './model';
 import { Repository } from './repository';
+import { statusColor, statusTooltip } from './scmView';
+import { statusLetter } from './status';
 import { dispose } from './util';
 
 export class JjDecorationProvider implements FileDecorationProvider, Disposable {
@@ -38,7 +40,7 @@ export class JjDecorationProvider implements FileDecorationProvider, Disposable 
 
 	private update(repository: Repository): void {
 		const old = this.decorated.get(repository) ?? new Set<string>();
-		const now = new Set(repository.resources.keys());
+		const now = new Set(repository.changedFiles.keys());
 		this.decorated.set(repository, now);
 		const changed = new Set([...old, ...now]);
 		if (changed.size > 0) {
@@ -50,15 +52,15 @@ export class JjDecorationProvider implements FileDecorationProvider, Disposable 
 		if (uri.scheme !== 'file') {
 			return undefined;
 		}
-		const resource = this.model.getRepository(uri)?.resources.get(uri.fsPath);
-		if (!resource) {
+		const change = this.model.getRepository(uri)?.changedFiles.get(uri.fsPath);
+		if (!change) {
 			return undefined;
 		}
 		return {
-			badge: resource.letter,
-			tooltip: resource.tooltip,
-			color: resource.color,
-			propagate: resource.change.status !== 'removed',
+			badge: statusLetter(change),
+			tooltip: statusTooltip(change),
+			color: statusColor(change),
+			propagate: change.status !== 'removed',
 		};
 	}
 

@@ -11,6 +11,7 @@ import * as path from 'path';
 import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, QuickPickItem, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
 import { Jj } from './jj';
 import { Repository } from './repository';
+import { ScmView } from './scmView';
 import { dispose, isDescendant, pathEquals } from './util';
 
 export class Model implements Disposable {
@@ -22,10 +23,10 @@ export class Model implements Disposable {
 	readonly onDidCloseRepository: Event<Repository> = this._onDidCloseRepository.event;
 
 	private _onDidChangeRepository = new EventEmitter<Repository>();
-	/** A repository observed a new operation. */
+	/** A repository re-read its state (a new operation, or a forced refresh). */
 	readonly onDidChangeRepository: Event<Repository> = this._onDidChangeRepository.event;
 
-	private openRepositories: { repository: Repository; disposable: Disposable }[] = [];
+	private openRepositories: { repository: Repository; scmView: ScmView; disposable: Disposable }[] = [];
 	get repositories(): Repository[] { return this.openRepositories.map(r => r.repository); }
 
 	readonly isInitialized: Promise<void>;
@@ -55,11 +56,15 @@ export class Model implements Disposable {
 
 		this.logger.info(`Opening jj repository at ${root}`);
 		const repository = new Repository(this.jj.open(root), this.logger);
+		const scmView = new ScmView(repository);
 		const disposable = Disposable.from(
-			repository.onDidChange(() => this._onDidChangeRepository.fire(repository)),
-			repository.onDidRefresh(() => this.updateContextKeys()),
+			scmView,
+			repository.onDidChange(() => {
+				this.updateContextKeys();
+				this._onDidChangeRepository.fire(repository);
+			}),
 		);
-		this.openRepositories.push({ repository, disposable });
+		this.openRepositories.push({ repository, scmView, disposable });
 		void commands.executeCommand('setContext', 'jj.hasRepository', true);
 
 		await repository.refresh();
@@ -89,6 +94,20 @@ export class Model implements Disposable {
 		void commands.executeCommand('setContext', 'jj.multipleRepositories', repositories.length > 1);
 		void commands.executeCommand('setContext', 'jj.gerritMode', repositories.some(r => r.gerritMode));
 		void commands.executeCommand('setContext', 'jj.gerritReviewUrl', repositories.some(r => r.gerritMode && !!r.gerrit.reviewUrl));
+	}
+
+	/** The Source Control view of an open repository. */
+	scmView(repository: Repository): ScmView {
+		const open = this.openRepositories.find(r => r.repository === repository);
+		if (!open) {
+			throw new Error(`Not an open repository: ${repository.root}`);
+		}
+		return open.scmView;
+	}
+
+	/** The repository whose Source Control view `arg` (a SourceControl or resource group) belongs to. */
+	repositoryOfScm(arg: unknown): Repository | undefined {
+		return this.openRepositories.find(r => r.scmView.owns(arg))?.repository;
 	}
 
 	/** The repository containing `uri` (the most deeply nested one, if several do). */
