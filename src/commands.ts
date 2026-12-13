@@ -12,7 +12,7 @@ import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
 import { GraphView } from './graphView';
 import type { RebaseOp } from './graph/layout';
-import { Model, setGitEnabled } from './model';
+import { Model, pickRepository, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
 import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
@@ -20,7 +20,8 @@ import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
 import { baseRev, diffSides, fromJjUri, isJjUri, PARENTS_PREFIX, toJjUri } from './uri';
 import { mergeCli } from './codeCli';
-import { firstLine, relativePath, shortId } from './util';
+import { firstLine, shortId } from './format';
+import { relativePath } from './util';
 import { statusLetter } from './status';
 
 interface CommandOptions {
@@ -1295,8 +1296,7 @@ export class CommandCenter implements Disposable {
 		if (activeRepository) {
 			return activeRepository;
 		}
-		const picks = repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }));
-		return (await window.showQuickPick(picks, { placeHolder: l10n.t('Choose a repository') }))?.repository;
+		return pickRepository(repositories, l10n.t('Choose a repository'));
 	}
 
 	private async confirm(message: string, action: string, detail?: string): Promise<boolean> {

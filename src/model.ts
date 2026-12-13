@@ -8,7 +8,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
+import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, QuickPickItem, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
 import { Jj } from './jj';
 import { Repository } from './repository';
 import { dispose, isDescendant, pathEquals } from './util';
@@ -145,6 +145,27 @@ export class Model implements Disposable {
  */
 export async function setGitEnabled(enabled: boolean): Promise<void> {
 	await workspace.getConfiguration().update('git.enabled', enabled, ConfigurationTarget.Workspace);
+}
+
+/**
+ * Let the user choose one of `repositories`, with `current` highlighted (a QuickPick, not
+ * showQuickPick, so the highlight can be set). Undefined if cancelled.
+ */
+export async function pickRepository(repositories: Repository[], placeholder: string, current?: Repository): Promise<Repository | undefined> {
+	type Pick = QuickPickItem & { repository: Repository };
+	const picks: Pick[] = repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }));
+	const quickPick = window.createQuickPick<Pick>();
+	quickPick.placeholder = placeholder;
+	quickPick.matchOnDescription = true;
+	quickPick.items = picks;
+	quickPick.activeItems = picks.filter(p => p.repository === current);
+	const pick = await new Promise<Pick | undefined>(resolve => {
+		quickPick.onDidAccept(() => resolve(quickPick.selectedItems[0]));
+		quickPick.onDidHide(() => resolve(undefined));
+		quickPick.show();
+	});
+	quickPick.dispose();
+	return pick?.repository;
 }
 
 /** Walk up from `start` looking for a directory containing `.jj/`. */

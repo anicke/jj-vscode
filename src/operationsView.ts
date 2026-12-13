@@ -8,6 +8,7 @@ import { JjOperation } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
 import { operationLabel } from './undoStack';
+import { fromNow } from './format';
 import { dispose } from './util';
 
 export class OperationNode {
@@ -67,7 +68,7 @@ export class OperationsView implements TreeDataProvider<Node>, Disposable {
 		const item = new TreeItem(operationLabel(op), TreeItemCollapsibleState.None);
 		item.id = `${repository.root}:${op.id}`;
 		item.description = [
-			fromNow(op.time.end),
+			fromNow(op.time.end, (m, ...a) => l10n.t(m, ...a)),
 			isUndone ? l10n.t('undone') : undefined,
 			isUndoTarget ? l10n.t('← undo') : undefined,
 		].filter(Boolean).join(' · ');
@@ -86,14 +87,4 @@ export class OperationsView implements TreeDataProvider<Node>, Disposable {
 	dispose(): void {
 		this.disposables = dispose(this.disposables);
 	}
-}
-
-function fromNow(iso: string): string {
-	const seconds = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
-	if (seconds < 60) { return l10n.t('now'); }
-	const minutes = Math.round(seconds / 60);
-	if (minutes < 60) { return l10n.t('{0}m', minutes); }
-	const hours = Math.round(minutes / 60);
-	if (hours < 24) { return l10n.t('{0}h', hours); }
-	return l10n.t('{0}d', Math.round(hours / 24));
 }

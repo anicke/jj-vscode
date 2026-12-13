@@ -12,7 +12,8 @@
 
 import css from './graph.css';
 import { COLORS, GraphLayout, GraphRow, layout, previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/layout';
-import { FromWebview, GraphCommit, GraphFile, rebaseCommand, short, ToWebview } from '../graph/protocol';
+import { fromNow, shortId } from '../format';
+import { FromWebview, GraphCommit, GraphFile, rebaseCommand, ToWebview } from '../graph/protocol';
 import { statusLetter } from '../status';
 
 declare function acquireVsCodeApi(): { postMessage(msg: FromWebview): void };
@@ -134,7 +135,7 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	div.append(twisty);
 
 	const id = el('span', { class: 'id' });
-	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, short(commit.changeId).slice(commit.changeIdPrefix.length)));
+	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, shortId(commit.changeId).slice(commit.changeIdPrefix.length)));
 	div.append(id);
 	for (const b of commit.bookmarks) {
 		div.append(el('span', { class: 'pill' }, b));
@@ -154,7 +155,7 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 		div.append(el('span', { class: 'meta' }, fromNow(commit.timestamp)));
 	}
 	div.title = [
-		`${commit.changeId.slice(0, 12)} ${short(commit.id)}${commit.wc ? '  (@)' : ''}${commit.immutable ? '  immutable' : ''}`,
+		`${commit.changeId.slice(0, 12)} ${shortId(commit.id)}${commit.wc ? '  (@)' : ''}${commit.immutable ? '  immutable' : ''}`,
 		`${commit.author} · ${new Date(commit.timestamp).toLocaleString()}`,
 		...(commit.root ? [] : [`Change-Id: ${commit.gerritChangeId}`]),
 		commit.description || '(no description set)',
@@ -464,17 +465,6 @@ function el(tag: string, attrs: Record<string, string> = {}, text?: string): HTM
 		e.textContent = text;
 	}
 	return e;
-}
-
-function fromNow(iso: string): string {
-	const s = Math.round((Date.now() - new Date(iso).getTime()) / 1000);
-	if (s < 60) { return 'now'; }
-	const m = Math.round(s / 60);
-	if (m < 60) { return `${m}m`; }
-	const h = Math.round(m / 60);
-	if (h < 24) { return `${h}h`; }
-	const d = Math.round(h / 24);
-	return d < 60 ? `${d}d` : new Date(iso).toLocaleDateString();
 }
 
 vscode.postMessage({ type: 'ready' });

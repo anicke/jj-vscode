@@ -1,0 +1,30 @@
+/*---------------------------------------------------------------------------------------------
+ *  Display formatting shared by the extension and the graph webview. Pure (no Node or
+ *  VS Code imports), so the webview can bundle it.
+ *--------------------------------------------------------------------------------------------*/
+
+/** Short form of a change or commit id, as shown throughout the UI. */
+export function shortId(id: string): string {
+	return id.slice(0, 8);
+}
+
+export function firstLine(text: string): string {
+	return text.split('\n')[0];
+}
+
+/** Fills `{0}`-style placeholders; the extension passes `l10n.t` instead to translate. */
+export type Format = (template: string, ...args: (string | number)[]) => string;
+
+const plain: Format = (template, ...args) => template.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
+
+/** Compact age of an ISO timestamp: now, 5m, 3h, 12d, or the date after 60 days. */
+export function fromNow(iso: string, t: Format = plain, now = Date.now()): string {
+	const seconds = Math.round((now - new Date(iso).getTime()) / 1000);
+	if (seconds < 60) { return t('now'); }
+	const minutes = Math.round(seconds / 60);
+	if (minutes < 60) { return t('{0}m', minutes); }
+	const hours = Math.round(minutes / 60);
+	if (hours < 24) { return t('{0}h', hours); }
+	const days = Math.round(hours / 24);
+	return days < 60 ? t('{0}d', days) : new Date(iso).toLocaleDateString();
+}

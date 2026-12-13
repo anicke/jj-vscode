@@ -3,6 +3,7 @@
  *  Pure types: imported by both sides.
  *--------------------------------------------------------------------------------------------*/
 
+import { shortId } from '../format';
 import type { FileStatus } from '../status';
 import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseOp } from './layout';
 
@@ -59,13 +60,8 @@ export type FromWebview =
 	| { type: 'undo' }
 	| { type: 'redo' };
 
-/** Short display form of an id, as elsewhere in the extension. */
-export function short(id: string): string {
-	return id.slice(0, 8);
-}
-
 /** The jj command a rebase op corresponds to (for labels; ids shortened). */
 export function rebaseCommand(op: RebaseOp, changeIdOf: (commitId: string) => string): string {
-	return ['jj rebase', ...op.sources.map(s => `${REBASE_MODE_FLAG[op.mode]} ${short(changeIdOf(s))}`),
-		`${REBASE_PLACEMENT_FLAG[op.placement]} ${short(changeIdOf(op.target))}`].join(' ');
+	return ['jj rebase', ...op.sources.map(s => `${REBASE_MODE_FLAG[op.mode]} ${shortId(changeIdOf(s))}`),
+		`${REBASE_PLACEMENT_FLAG[op.placement]} ${shortId(changeIdOf(op.target))}`].join(' ');
 }

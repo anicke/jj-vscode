@@ -18,7 +18,8 @@ import { AutoFetcher } from './autofetch';
 import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
 import { statusLetter } from './status';
 import { baseRev, diffSides, DiffSides, toJjUri } from './uri';
-import { anyEvent, dispose, filterEvent, firstLine, isDescendant, shortId } from './util';
+import { firstLine, shortId } from './format';
+import { anyEvent, dispose, filterEvent, isDescendant } from './util';
 import { computeUndoState, isBackgroundOperation, operationLabel, UndoState } from './undoStack';
 
 export type ResourceGroupId = 'conflicts' | 'workingCopy' | 'parent';

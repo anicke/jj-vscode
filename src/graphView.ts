@@ -6,13 +6,14 @@
 
 import * as crypto from 'crypto';
 import * as path from 'path';
-import { commands, Disposable, l10n, QuickPickItem, Uri, WebviewView, WebviewViewProvider, window } from 'vscode';
+import { commands, Disposable, l10n, Uri, WebviewView, WebviewViewProvider, window } from 'vscode';
 import { ChangeFileNode, ChangeNode } from './changesView';
 import { FromWebview, GraphCommit, ToWebview } from './graph/protocol';
 import { JjCommit } from './jj';
-import { Model } from './model';
+import { Model, pickRepository } from './model';
 import { Repository } from './repository';
-import { dispose, firstLine } from './util';
+import { firstLine } from './format';
+import { dispose } from './util';
 
 export class GraphView implements WebviewViewProvider, Disposable {
 
@@ -135,22 +136,9 @@ export class GraphView implements WebviewViewProvider, Disposable {
 	/** The title bar's repository picker (shown with more than one repository), like the SCM Graph's. */
 	async pickRepository(): Promise<void> {
 		const current = this.repository;
-		type Pick = QuickPickItem & { repository: Repository };
-		const picks: Pick[] = this.model.repositories.map(r => ({ label: path.basename(r.root), description: r.root, repository: r }));
-		// A QuickPick, not showQuickPick, so the shown repository starts out highlighted.
-		const quickPick = window.createQuickPick<Pick>();
-		quickPick.placeholder = l10n.t('Select a repository');
-		quickPick.matchOnDescription = true;
-		quickPick.items = picks;
-		quickPick.activeItems = picks.filter(p => p.repository === current);
-		const pick = await new Promise<Pick | undefined>(resolve => {
-			quickPick.onDidAccept(() => resolve(quickPick.selectedItems[0]));
-			quickPick.onDidHide(() => resolve(undefined));
-			quickPick.show();
-		});
-		quickPick.dispose();
-		if (pick && pick.repository !== current) {
-			this.repositoryRoot = pick.repository.root;
+		const pick = await pickRepository(this.model.repositories, l10n.t('Select a repository'), current);
+		if (pick && pick !== current) {
+			this.repositoryRoot = pick.root;
 			this.selected = [];
 			this.postState();
 		}

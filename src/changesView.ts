@@ -20,7 +20,8 @@ import { Model } from './model';
 import { Repository } from './repository';
 import { baseRev, diffSides, DiffSides } from './uri';
 import { statusLetter } from './status';
-import { dispose, firstLine, shortId } from './util';
+import { firstLine, shortId } from './format';
+import { dispose } from './util';
 
 export class ChangeNode {
 	/** `origin` tells commands which view's selection applies. */
@@ -101,6 +102,18 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 		return [];
 	}
 
+	/** Commit id → index in `log`, built once per log (each refresh makes a new array). */
+	private positions = new WeakMap<readonly JjCommit[], Map<string, number>>();
+
+	private positionsIn(log: readonly JjCommit[]): Map<string, number> {
+		let positions = this.positions.get(log);
+		if (!positions) {
+			positions = new Map(log.map((c, i) => [c.commitId, i]));
+			this.positions.set(log, positions);
+		}
+		return positions;
+	}
+
 	private changesOf(repository: Repository): ChangeNode[] {
 		return repository.log.map(c => new ChangeNode(repository, c));
 	}
@@ -120,7 +133,8 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 	private changeItem(node: ChangeNode): TreeItem {
 		const { commit, repository } = node;
 		const log = repository.log;
-		const next = log[log.indexOf(commit) + 1];
+		const positions = this.positionsIn(log);
+		const next = log[(positions.get(commit.commitId) ?? -2) + 1];
 
 		const title = firstLine(commit.description) || l10n.t('(no description set)');
 		const item = new TreeItem(commit.empty && !commit.root ? `${title} ${l10n.t('(empty)')}` : title,
@@ -131,7 +145,7 @@ export class ChangesView implements TreeDataProvider<Node>, TreeDragAndDropContr
 		// next row (the common case in a linear stack).
 		const parentHint = commit.parents.length > 1 ? l10n.t('merge')
 			: commit.parents.length === 1 && next && next.commitId !== commit.parents[0]
-				? `↳ ${shortId(log.find(c => c.commitId === commit.parents[0])?.changeId ?? commit.parents[0])}`
+				? `↳ ${shortId(log[positions.get(commit.parents[0]) ?? -1]?.changeId ?? commit.parents[0])}`
 				: undefined;
 		item.description = [
 			shortId(commit.changeId),

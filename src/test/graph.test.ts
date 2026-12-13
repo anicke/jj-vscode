@@ -8,6 +8,7 @@ import * as assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fromNow } from '../format';
 import { layout, previewRebase, RebaseMode, RebasePlacement } from '../graph/layout';
 import { Jj, JjCommit, JjRepository, Logger, nearestShownAncestors, ref } from '../jj';
 
@@ -194,4 +195,15 @@ test('getLog: elided parents with a shown parent and nested shown ancestors', as
 	const byChange = (id: string) => log.find(c => c.changeId === id)!;
 	assert.deepEqual(byChange(ids.D).elidedParents, []);
 	assert.deepEqual(byChange(ids.F).elidedParents, [byChange(ids.B).commitId]);
+});
+
+test('fromNow: compact ages, translatable', () => {
+	const now = Date.parse('2026-06-01T12:00:00Z');
+	const ago = (s: number) => new Date(now - s * 1000).toISOString();
+	assert.equal(fromNow(ago(30), undefined, now), 'now');
+	assert.equal(fromNow(ago(5 * 60), undefined, now), '5m');
+	assert.equal(fromNow(ago(3 * 3600), undefined, now), '3h');
+	assert.equal(fromNow(ago(12 * 86400), undefined, now), '12d');
+	assert.equal(fromNow(ago(90 * 86400), undefined, now), new Date(ago(90 * 86400)).toLocaleDateString());
+	assert.equal(fromNow(ago(5 * 60), (t, ...a) => `[${t}|${a.join()}]`, now), '[{0}m|5]');
 });
