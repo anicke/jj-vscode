@@ -8,13 +8,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import { TextDocument, Range, Selection } from 'vscode';
-
-export interface LineChange {
-	readonly originalStartLineNumber: number;
-	readonly originalEndLineNumber: number;
-	readonly modifiedStartLineNumber: number;
-	readonly modifiedEndLineNumber: number;
-}
+import type { LineChange } from './lineDiff';
 
 export function applyLineChanges(original: TextDocument, modified: TextDocument, diffs: LineChange[]): string {
 	const result: string[] = [];
@@ -144,13 +138,3 @@ export function intersectDiffWithRange(textDocument: TextDocument, diff: LineCha
 		}
 	}
 }
-
-export function invertLineChange(diff: LineChange): LineChange {
-	return {
-		modifiedStartLineNumber: diff.originalStartLineNumber,
-		modifiedEndLineNumber: diff.originalEndLineNumber,
-		originalStartLineNumber: diff.modifiedStartLineNumber,
-		originalEndLineNumber: diff.modifiedEndLineNumber
-	};
-}
-

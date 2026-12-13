@@ -11,6 +11,9 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import type { FileStatus } from './status';
+import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseMode, type RebasePlacement } from './graph/layout';
+
+export type { RebaseMode, RebasePlacement };
 
 export interface Logger {
 	trace(message: string): void;
@@ -80,14 +83,9 @@ export function ref(commit: Pick<JjCommit, 'changeId' | 'commitId' | 'divergent'
 	return commit.divergent ? commit.commitId : commit.changeId;
 }
 
-/** What `jj rebase` moves: -r (just these), -s (these and descendants), -b (whole branch). */
-export type RebaseMode = 'revision' | 'source' | 'branch';
-/** Where it goes: -o (onto), -A (insert after), -B (insert before). */
-export type RebasePlacement = 'onto' | 'after' | 'before';
-
 export function rebaseArgs(mode: RebaseMode, sources: string[], placement: RebasePlacement, targets: string[]): string[] {
-	const modeFlag = { revision: '-r', source: '-s', branch: '-b' }[mode];
-	const placeFlag = { onto: '-o', after: '-A', before: '-B' }[placement];
+	const modeFlag = REBASE_MODE_FLAG[mode];
+	const placeFlag = REBASE_PLACEMENT_FLAG[placement];
 	return ['rebase', ...sources.flatMap(s => [modeFlag, rev(s)]), ...targets.flatMap(t => [placeFlag, rev(t)])];
 }
 
@@ -116,13 +114,21 @@ export interface JjOperation {
 // Each record is one line of tab-separated JSON values. `json()` escapes tabs and newlines
 // inside strings, so splitting on '\n' and '\t' is safe.
 
+/** The given template expressions, tab-separated. */
+function tabbed(fields: string[]): string {
+	return fields.join(' ++ "\\t" ++ ');
+}
+
 /** One record per line: the given template expressions, tab-separated. */
 function record(fields: string[]): string {
-	return fields.join(' ++ "\\t" ++ ') + ' ++ "\\n"';
+	return tabbed(fields) + ' ++ "\\n"';
 }
 
 /** A commit's Change-Id / Link trailers as "Key: value" strings (see changeIdFromTrailers). */
 const CHANGE_ID_TRAILERS = 'json(self.trailers().filter(|t| t.key() == "Change-Id" || t.key() == "Link").map(|t| stringify(t.key() ++ ": " ++ t.value())))';
+
+/** Remote bookmarks as `name@remote`, without the internal `@git`. */
+const REMOTE_BOOKMARKS = 'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))';
 
 const COMMIT_TEMPLATE = record([
 	'json(self)',
@@ -134,13 +140,15 @@ const COMMIT_TEMPLATE = record([
 	'json(self.divergent())',
 	'json(self.root())',
 	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.synced(), "", "*"))))',
-	'json(self.remote_bookmarks().filter(|b| b.remote() != "git").map(|b| stringify(b.name() ++ "@" ++ b.remote())))',
+	REMOTE_BOOKMARKS,
 	'json(stringify(format_gerrit_change_id_trailer(self)))',
 	CHANGE_ID_TRAILERS,
 	'json(self.change_id().shortest().prefix())',
 ]);
 
+/** Per changed file: the commit it belongs to, then the file. */
 const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + record([
+	'json(commit_id)',
 	'json(f.status())',
 	'json(f.path().display())',
 	'json(f.source().path().display())',
@@ -186,11 +194,18 @@ export function changeIdFromTrailers(trailers: string[]): string | undefined {
 	return undefined;
 }
 
-export function parseFileChanges(stdout: string): JjFileChange[] {
-	return lines(stdout).map(line => {
-		const [status, p, source, conflict] = line.split('\t').map(v => JSON.parse(v));
-		return { status, path: p, source, conflict };
-	});
+/** Output of FILES_TEMPLATE, by commit id (commits without changes are absent). */
+export function parseFileChanges(stdout: string): Map<string, JjFileChange[]> {
+	const byCommit = new Map<string, JjFileChange[]>();
+	for (const line of lines(stdout)) {
+		const [commitId, status, p, source, conflict] = line.split('\t').map(v => JSON.parse(v));
+		let changes = byCommit.get(commitId);
+		if (!changes) {
+			byCommit.set(commitId, changes = []);
+		}
+		changes.push({ status, path: p, source, conflict });
+	}
+	return byCommit;
 }
 
 export function parseOperations(stdout: string): JjOperation[] {
@@ -479,6 +494,14 @@ function execRaw(file: string, args: string[], cwd: string, binary: boolean, ext
 
 // --- Repository -----------------------------------------------------------------------------
 
+/** Commits whose changed files JjRepository keeps (oldest dropped first). */
+const CHANGES_CACHE_ENTRIES = 500;
+
+/** A full commit id (change ids use the letters k–z instead of hex digits). */
+function isCommitId(id: string): boolean {
+	return /^[0-9a-f]{40,}$/.test(id);
+}
+
 /** Most commits getLog fetches to connect elided parents in one query (see there). */
 const ELIDED_GRAPH_CAP = 10_000;
 
@@ -512,6 +535,8 @@ export function nearestShownAncestors(starts: string[], shown: ReadonlySet<strin
 export class JjRepository {
 
 	private queue: Promise<unknown> = Promise.resolve();
+	/** Changed files by commit id. A commit's diff never changes, so entries never go stale. */
+	private changesCache = new Map<string, JjFileChange[]>();
 
 	constructor(private readonly jj: Jj, readonly root: string) { }
 
@@ -525,12 +550,20 @@ export class JjRepository {
 		return this.run(async () => (await this.jj.exec(this.root, args, options)).stdout);
 	}
 
-	// Queries. Only `getWorkingCopy` snapshots; everything else uses --ignore-working-copy so a
-	// refresh produces at most one snapshot operation.
+	// Queries. Only `getWorkingCopy` and `getWorkingCopyAndParents` snapshot; everything else
+	// uses --ignore-working-copy so a refresh produces at most one snapshot operation.
 
 	async getWorkingCopy(): Promise<JjCommit> {
 		const [commit] = parseCommits(await this.exec(['log', '--no-graph', '-r', '@', '-T', COMMIT_TEMPLATE]));
 		return commit;
+	}
+
+	/** @ and its parents (in @'s parent order), in one query that snapshots like getWorkingCopy. */
+	async getWorkingCopyAndParents(): Promise<{ workingCopy: JjCommit; parents: JjCommit[] }> {
+		const commits = parseCommits(await this.exec(['log', '--no-graph', '-r', '@ | parents(@)', '-T', COMMIT_TEMPLATE]));
+		const workingCopy = commits.find(c => c.currentWorkingCopy)!;
+		const byId = new Map(commits.map(c => [c.commitId, c]));
+		return { workingCopy, parents: workingCopy.parents.map(p => byId.get(p)).filter((c): c is JjCommit => !!c) };
 	}
 
 	async getCommits(revset: string): Promise<JjCommit[]> {
@@ -570,8 +603,31 @@ export class JjRepository {
 		return log;
 	}
 
+	/** Files changed in `revision` (a commit id, or for tests any single revision). */
 	async getChanges(revision: string): Promise<JjFileChange[]> {
-		return parseFileChanges(await this.exec(['log', '--no-graph', '-r', rev(revision), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
+		if (isCommitId(revision)) {
+			return (await this.getChangesOf([revision])).get(revision)!;
+		}
+		const byCommit = parseFileChanges(await this.exec(['log', '--no-graph', '-r', rev(revision), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
+		return [...byCommit.values()][0] ?? [];
+	}
+
+	/** Files changed in each of `commitIds`, from the cache or one query for the rest. */
+	async getChangesOf(commitIds: string[]): Promise<Map<string, JjFileChange[]>> {
+		const missing = [...new Set(commitIds.filter(id => !this.changesCache.has(id)))];
+		if (missing.length > 0) {
+			const byCommit = parseFileChanges(await this.exec(['log', '--no-graph', '-r', missing.map(rev).join('|'), '-T', FILES_TEMPLATE], { ignoreWorkingCopy: true }));
+			for (const id of missing) {
+				this.changesCache.set(id, byCommit.get(id) ?? []);
+			}
+			for (const id of this.changesCache.keys()) {
+				if (this.changesCache.size <= CHANGES_CACHE_ENTRIES) {
+					break;
+				}
+				this.changesCache.delete(id);
+			}
+		}
+		return new Map(commitIds.map(id => [id, this.changesCache.get(id) ?? []]));
 	}
 
 	/**
@@ -729,17 +785,32 @@ export class JjRepository {
 
 	/** How @'s ancestry relates to trunk(): for the status bar. Read-only, no snapshot. */
 	async syncStatus(): Promise<SyncStatus> {
-		const [trunk] = await this.getCommits('trunk()');
-		if (!trunk || trunk.root) {
+		const BEHIND = '::trunk() ~ ::@', AHEAD = '(::@ ~ ::trunk()) ~ empty()';
+		// Usually one query: trunk itself (its name), then one line per commit behind (b) or ahead (a).
+		const limit = 2 * (SYNC_COUNT_CAP + 1) + 1;
+		const out = lines(await this.exec(['log', '--no-graph', '-r', `trunk() | (${BEHIND}) | (${AHEAD})`, '-n', String(limit), '-T',
+			'if(self.contained_in("trunk()"), '
+			+ tabbed(['"t" ++ json(root)', 'json(self.contained_in("::@"))', REMOTE_BOOKMARKS, 'json(self.local_bookmarks().map(|b| b.name()))'])
+			+ ', if(self.contained_in("::trunk()"), "b", "a")) ++ "\\n"'], { ignoreWorkingCopy: true }));
+		const trunkLine = out.find(l => l.startsWith('t'));
+		if (!trunkLine) {
 			return { behind: 0, ahead: 0 };
 		}
-		const count = async (revset: string) => lines(await this.exec(
-			['log', '--no-graph', '-r', revset, '-n', String(SYNC_COUNT_CAP + 1), '-T', '"x\\n"'], { ignoreWorkingCopy: true })).length;
-		return {
-			trunk: trunk.remoteBookmarks[0] ?? trunk.bookmarks[0],
-			behind: await count('::trunk() ~ ::@'),
-			ahead: await count('(::@ ~ ::trunk()) ~ empty()'),
-		};
+		const [isRoot, based, remote, local] = trunkLine.slice(1).split('\t').map(v => JSON.parse(v)) as [boolean, boolean, string[], string[]];
+		if (isRoot) {
+			return { behind: 0, ahead: 0 }; // trunk() is the root: no remote trunk to sync against
+		}
+		// Trunk itself is behind too when @ is not based on it.
+		let behind = out.filter(l => l === 'b').length + (based ? 0 : 1);
+		let ahead = out.filter(l => l === 'a').length;
+		if (out.length >= limit) {
+			// Truncated: count each side up to its own cap.
+			const count = async (revset: string) => lines(await this.exec(
+				['log', '--no-graph', '-r', revset, '-n', String(SYNC_COUNT_CAP + 1), '-T', '"x\\n"'], { ignoreWorkingCopy: true })).length;
+			behind = await count(BEHIND);
+			ahead = await count(AHEAD);
+		}
+		return { trunk: remote[0] ?? local[0], behind, ahead };
 	}
 
 	async gitPush(target: PushTarget, dryRun: boolean): Promise<PushPlan> {

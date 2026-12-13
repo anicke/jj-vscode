@@ -18,7 +18,7 @@ import {
 import { JjCommit, JjFileChange } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
-import { baseRev, toJjUri } from './uri';
+import { baseRev, diffSides, DiffSides } from './uri';
 import { statusLetter } from './status';
 import { dispose, firstLine, shortId } from './util';
 
@@ -35,13 +35,10 @@ export class ChangeFileNode {
 	}
 
 	/** Left and right side of this file's diff within the change. */
-	get diffUris(): { left: Uri | undefined; right: Uri | undefined } {
-		const left = this.change.status === 'added' || this.commit.root ? undefined
-			: toJjUri(Uri.file(path.join(this.repository.root, this.change.source)), baseRev(this.commit));
-		const right = this.change.status === 'removed' ? undefined
-			// The working-copy change is the file on disk, so the diff is editable.
-			: this.commit.currentWorkingCopy ? this.uri : toJjUri(this.uri, this.commit.commitId);
-		return { left, right };
+	get diffUris(): DiffSides {
+		const { commit } = this;
+		// The working-copy change is the file on disk, so the diff is editable.
+		return diffSides(this.repository.root, this.change, commit.root ? undefined : baseRev(commit), commit.currentWorkingCopy ? undefined : commit.commitId);
 	}
 }
 

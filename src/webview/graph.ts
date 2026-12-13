@@ -54,6 +54,7 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 		// Selection, expansion and focus follow changes (change ids): commit ids change on rewrite.
 		const sameRepo = msg.repoRoot === state.repoRoot;
 		const byChange = new Map(msg.commits.map(c => [c.changeId, c.id]));
+		const shown = new Set(msg.commits.map(c => c.id));
 		const follow = (id: string | undefined) => sameRepo && id ? byChange.get(state.byId.get(id)?.changeId ?? '') : undefined;
 		const followAll = (ids: Set<string>) => new Set([...ids].map(follow).filter((id): id is string => !!id));
 		state = {
@@ -61,7 +62,8 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 			commits: msg.commits,
 			layout: layout(msg.commits),
 			byId: new Map(msg.commits.map(c => [c.id, c])),
-			files: new Map(),
+			// A commit id's files never change: keep those still shown.
+			files: new Map([...state.files].filter(([id]) => sameRepo && shown.has(id))),
 			selected: followAll(state.selected),
 			expanded: followAll(state.expanded),
 			focused: follow(state.focused),
@@ -69,7 +71,9 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 		};
 		render(new Set(msg.highlight));
 		for (const id of state.expanded) {
-			vscode.postMessage({ type: 'expand', id });
+			if (!state.files.has(id)) {
+				vscode.postMessage({ type: 'expand', id });
+			}
 		}
 	} else if (msg.type === 'files') {
 		state.files.set(msg.id, msg.files);
@@ -173,7 +177,7 @@ function fileRow(commit: GraphCommit, file: GraphFile | undefined, row: GraphRow
 		el('span', { class: 'dir' }, slash >= 0 ? file.path.slice(0, slash) : ''),
 	);
 	div.title = file.path;
-	div.addEventListener('click', () => vscode.postMessage({ type: 'openFile', id: commit.id, path: file.path }));
+	div.addEventListener('click', () => vscode.postMessage({ type: 'openFile', id: commit.id, file }));
 	return div;
 }
 
@@ -247,7 +251,9 @@ function toggleExpand(id: string): void {
 		state.expanded.delete(id);
 	} else {
 		state.expanded.add(id);
-		vscode.postMessage({ type: 'expand', id });
+		if (!state.files.has(id)) {
+			vscode.postMessage({ type: 'expand', id });
+		}
 	}
 	render();
 }
@@ -279,10 +285,10 @@ rowsEl.addEventListener('contextmenu', e => {
 }, true);
 
 /**
- * Update the selection. `rerender: false` only restyles existing rows: needed in dragstart,
- * where replacing the dragged element would make the browser cancel the drag.
+ * Update the selection. Only restyles the existing rows: cheaper than a render, and needed in
+ * dragstart, where replacing the dragged element would make the browser cancel the drag.
  */
-function select(id: string, toggle: boolean, range: boolean, rerender = true): void {
+function select(id: string, toggle: boolean, range: boolean): void {
 	const order = state.layout.rows.map(r => r.id);
 	if (range && state.anchor) {
 		const [a, b] = [order.indexOf(state.anchor), order.indexOf(id)].sort((p, q) => p - q);
@@ -296,14 +302,10 @@ function select(id: string, toggle: boolean, range: boolean, rerender = true): v
 	}
 	state.focused = id;
 	vscode.postMessage({ type: 'select', ids: [...state.selected] });
-	if (rerender) {
-		render();
-	} else {
-		rowsEl.querySelectorAll<HTMLElement>('.row[data-id]').forEach(r => {
-			r.classList.toggle('selected', state.selected.has(r.dataset.id!));
-			r.classList.toggle('focused', r.dataset.id === state.focused);
-		});
-	}
+	rowsEl.querySelectorAll<HTMLElement>('.row[data-id]').forEach(r => {
+		r.classList.toggle('selected', state.selected.has(r.dataset.id!));
+		r.classList.toggle('focused', r.dataset.id === state.focused);
+	});
 }
 
 rowsEl.addEventListener('keydown', e => {
@@ -346,7 +348,7 @@ rowsEl.addEventListener('dragstart', e => {
 	const id = row.dataset.id!;
 	dragSources = state.selected.has(id) ? [...state.selected].filter(s => !state.byId.get(s)?.immutable) : [id];
 	if (!state.selected.has(id)) {
-		select(id, false, false, false);
+		select(id, false, false);
 	}
 	e.dataTransfer!.effectAllowed = 'move';
 	e.dataTransfer!.setData('application/vnd.jj.changes', dragSources.join(','));

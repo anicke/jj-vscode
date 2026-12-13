@@ -3,7 +3,8 @@
  *  Pure types: imported by both sides.
  *--------------------------------------------------------------------------------------------*/
 
-import type { RebaseOp } from './layout';
+import type { FileStatus } from '../status';
+import { REBASE_MODE_FLAG, REBASE_PLACEMENT_FLAG, type RebaseOp } from './layout';
 
 export interface GraphCommit {
 	/** Commit id (graph node id; parents refer to these). */
@@ -28,9 +29,12 @@ export interface GraphCommit {
 	gerritChangeId: string;
 }
 
+/** A changed file (the same shape as JjFileChange). */
 export interface GraphFile {
 	path: string;
-	status: 'modified' | 'added' | 'removed' | 'copied' | 'renamed';
+	/** Differs from `path` for renames and copies. */
+	source: string;
+	status: FileStatus;
 	conflict: boolean;
 }
 
@@ -48,7 +52,7 @@ export type FromWebview =
 	| { type: 'ready' }
 	| { type: 'select'; ids: string[] }
 	| { type: 'expand'; id: string }
-	| { type: 'openFile'; id: string; path: string }
+	| { type: 'openFile'; id: string; file: GraphFile }
 	| { type: 'showDiff'; id: string }
 	| { type: 'rebase'; op: RebaseOp }
 	| { type: 'move'; id: string; direction: 'up' | 'down' }
@@ -62,7 +66,6 @@ export function short(id: string): string {
 
 /** The jj command a rebase op corresponds to (for labels; ids shortened). */
 export function rebaseCommand(op: RebaseOp, changeIdOf: (commitId: string) => string): string {
-	const modeFlag = { revision: '-r', source: '-s', branch: '-b' }[op.mode];
-	const placeFlag = { onto: '-o', after: '-A', before: '-B' }[op.placement];
-	return ['jj rebase', ...op.sources.map(s => `${modeFlag} ${short(changeIdOf(s))}`), `${placeFlag} ${short(changeIdOf(op.target))}`].join(' ');
+	return ['jj rebase', ...op.sources.map(s => `${REBASE_MODE_FLAG[op.mode]} ${short(changeIdOf(s))}`),
+		`${REBASE_PLACEMENT_FLAG[op.placement]} ${short(changeIdOf(op.target))}`].join(' ');
 }

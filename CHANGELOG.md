@@ -6,6 +6,11 @@
   folders) now cost one `jj` call instead of about ten; the graph's elided-revision edges take
   one query instead of one per change; diff contents are cached per commit, so a diff no longer
   runs `jj file show` twice and open diffs of fixed commits aren't re-read after every operation.
+  A full refresh needs about half the `jj` calls it did (@ with its parents, and the changed
+  files of several commits, in one query each; the trunk sync counts in one). Changed files are
+  cached per commit, so expanding changes in the graph or list after an operation only queries
+  new commits; the graph keeps expanded file lists across updates and no longer redraws every
+  row on a click. Undo no longer snapshots twice.
 - **Fixed**: changing `jj.log.revset` / `jj.log.limit` now updates the graph (and the list no
   longer shows the old log); jj config edited outside VS Code (e.g. `gerrit.*`) is picked up.
 

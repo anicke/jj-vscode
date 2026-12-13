@@ -17,25 +17,6 @@ function decorate(decorator: (fn: Function, key: string) => Function): Function 
 	};
 }
 
-function _memoize(fn: Function, key: string): Function {
-	const memoizeKey = `$memoize$${key}`;
-
-	return function (this: any, ...args: any[]) {
-		if (!this.hasOwnProperty(memoizeKey)) {
-			Object.defineProperty(this, memoizeKey, {
-				configurable: false,
-				enumerable: false,
-				writable: false,
-				value: fn.apply(this, args)
-			});
-		}
-
-		return this[memoizeKey];
-	};
-}
-
-export const memoize = decorate(_memoize);
-
 function _throttle<T>(fn: Function, key: string): Function {
 	const currentKey = `$throttle$current$${key}`;
 	const nextKey = `$throttle$next$${key}`;
@@ -66,19 +47,6 @@ function _throttle<T>(fn: Function, key: string): Function {
 }
 
 export const throttle = decorate(_throttle);
-
-function _sequentialize(fn: Function, key: string): Function {
-	const currentKey = `__$sequence$${key}`;
-
-	return function (this: any, ...args: any[]) {
-		const currentPromise = this[currentKey] as Promise<any> || Promise.resolve(null);
-		const run = async () => await fn.apply(this, args);
-		this[currentKey] = currentPromise.then(run, run);
-		return this[currentKey];
-	};
-}
-
-export const sequentialize = decorate(_sequentialize);
 
 export function debounce(delay: number): Function {
 	return decorate((fn, key) => {

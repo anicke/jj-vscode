@@ -740,3 +740,25 @@ test('Jj.atLeast compares the major.minor of jj --version', () => {
 	assert.ok(!at('0.47.1-d16ee1fc').atLeast(0, 48));
 	assert.ok(!at('0.44.0').atLeast(0, 48));
 });
+
+test('getWorkingCopyAndParents and getChangesOf: one query each, in parent order', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'a.txt', 'a\n');
+	await repo.describe('@', 'A');
+	const [a] = await repo.getCommits('@');
+	const [rootCommit] = await repo.getCommits('root()');
+	await repo.new([rootCommit.commitId]); // an empty change beside A
+	const [empty] = await repo.getCommits('@');
+	await repo.new([ref(empty), ref(a)]); // merge: parents in this order
+	write(root, 'm.txt', 'm\n');
+
+	const { workingCopy, parents } = await repo.getWorkingCopyAndParents();
+	assert.ok(workingCopy.currentWorkingCopy);
+	assert.deepEqual(parents.map(p => p.changeId), [empty.changeId, a.changeId]);
+
+	const changes = await repo.getChangesOf([workingCopy.commitId, ...parents.map(p => p.commitId)]);
+	assert.deepEqual(changes.get(workingCopy.commitId)!.map(c => c.path), ['m.txt']);
+	assert.deepEqual(changes.get(parents[0].commitId), []);
+	assert.deepEqual(changes.get(parents[1].commitId)!.map(c => c.path), ['a.txt']);
+	assert.deepEqual((await repo.getChanges(parents[1].commitId)).map(c => c.path), ['a.txt'], 'served from the cache');
+});

@@ -17,7 +17,7 @@ import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
 import { statusLetter } from './status';
-import { baseRev, toJjUri } from './uri';
+import { baseRev, diffSides, DiffSides, toJjUri } from './uri';
 import { anyEvent, dispose, filterEvent, firstLine, isDescendant, shortId } from './util';
 import { computeUndoState, isBackgroundOperation, operationLabel, UndoState } from './undoStack';
 
@@ -52,10 +52,6 @@ export class Resource implements SourceControlResourceState {
 		return Uri.file(path.join(this.repository.root, this.change.path));
 	}
 
-	get originalUri(): Uri {
-		return Uri.file(path.join(this.repository.root, this.change.source));
-	}
-
 	get letter(): string {
 		return statusLetter(this.change);
 	}
@@ -82,11 +78,8 @@ export class Resource implements SourceControlResourceState {
 	}
 
 	/** Left and right side of a diff for this resource. */
-	get diffUris(): { left: Uri | undefined; right: Uri | undefined } {
-		const left = this.change.status === 'added' || !this.baseRev ? undefined : toJjUri(this.originalUri, this.baseRev);
-		const right = this.change.status === 'removed' ? undefined
-			: this.commitId ? toJjUri(this.resourceUri, this.commitId) : this.resourceUri;
-		return { left, right };
+	get diffUris(): DiffSides {
+		return diffSides(this.repository.root, this.change, this.baseRev, this.commitId);
 	}
 }
 
@@ -293,15 +286,15 @@ export class Repository implements Disposable {
 		this.forceRefresh = false;
 		try {
 			const config = workspace.getConfiguration('jj', Uri.file(this.root));
-			const workingCopy = await this.jj.getWorkingCopy();
+			const { workingCopy, parents } = await this.jj.getWorkingCopyAndParents();
 			const opHeads = this.readOpHeads();
 			if (!force && opHeads !== undefined && opHeads === this.lastOpHeads) {
 				return; // no new operation since the last full refresh: nothing to re-read
 			}
-			const parents = await this.jj.getCommits(workingCopy.parents.join('|'));
-			const changes = await this.jj.getChanges(workingCopy.commitId);
 			const showParent = config.get<boolean>('showParentChanges', true) && parents.length === 1 && !parents[0].immutable;
-			const parentChanges = showParent ? await this.jj.getChanges(parents[0].commitId) : [];
+			const changesOf = await this.jj.getChangesOf([workingCopy.commitId, ...(showParent ? [parents[0].commitId] : [])]);
+			const changes = changesOf.get(workingCopy.commitId)!;
+			const parentChanges = showParent ? changesOf.get(parents[0].commitId)! : [];
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
 			const gerrit = await this.jj.getGerritConfig().catch(() => ({}));

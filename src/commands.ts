@@ -6,7 +6,7 @@
  *--------------------------------------------------------------------------------------------*/
 
 import * as path from 'path';
-import { commands, Disposable, env, Memento, QuickPickItem, QuickPickItemKind, Range, Selection, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
+import { commands, Disposable, env, Memento, QuickPickItem, QuickPickItemKind, Range, Selection, TextDocument, TextEditor, WorkspaceEdit, LogOutputChannel, SourceControl, Uri, window, workspace, l10n, ProgressLocation } from 'vscode';
 import { BookmarkBackwardsError, GERRIT_COMMIT_TRAILERS, GerritUploadOptions, JjCommit, JjError, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { DescriptionEditor } from './descriptionEditor';
@@ -18,7 +18,7 @@ import { Repository, Resource } from './repository';
 import { applyPlan, operationLabel } from './undoStack';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { applyLineChanges, getModifiedRange, intersectDiffWithRange, toLineRanges } from './staging';
-import { baseRev, fromJjUri, isJjUri, PARENTS_PREFIX, toJjUri } from './uri';
+import { baseRev, diffSides, fromJjUri, isJjUri, PARENTS_PREFIX, toJjUri } from './uri';
 import { mergeCli } from './codeCli';
 import { firstLine, relativePath, shortId } from './util';
 import { statusLetter } from './status';
@@ -198,12 +198,10 @@ export class CommandCenter implements Disposable {
 			window.showInformationMessage(l10n.t('No changes in {0}.', title));
 			return;
 		}
-		const file = (p: string) => Uri.file(path.join(repository.root, p));
-		const resources: [Uri, Uri | undefined, Uri | undefined][] = changes.map(c => [
-			file(c.path),
-			c.status === 'added' ? undefined : toJjUri(file(c.source), before),
-			c.status === 'removed' ? undefined : after ? toJjUri(file(c.path), after) : file(c.path),
-		]);
+		const resources: [Uri, Uri | undefined, Uri | undefined][] = changes.map(c => {
+			const { left, right } = diffSides(repository.root, c, before, after);
+			return [Uri.file(path.join(repository.root, c.path)), left, right];
+		});
 		await commands.executeCommand('vscode.changes', title, resources);
 	}
 
@@ -280,13 +278,17 @@ export class CommandCenter implements Disposable {
 		await this.undoOrRedo(repository, 'redo');
 	}
 
-	private async undoOrRedo(repository: Repository, kind: 'undo' | 'redo'): Promise<void> {
-		// Snapshot first so pending edits are captured and carried over (see undoStack.ts).
+	/** `expectedTarget`: only undo if this operation is still what Undo would undo. */
+	private async undoOrRedo(repository: Repository, kind: 'undo' | 'redo', expectedTarget?: string): Promise<void> {
+		// Refreshing snapshots first, so pending edits are captured and carried over (see undoStack.ts).
 		await workspace.saveAll(false);
-		await repository.jj.snapshot();
 		await repository.refresh();
 
 		const state = repository.undoState;
+		if (expectedTarget && state.undoTarget?.first.id !== expectedTarget) {
+			window.showWarningMessage(l10n.t('Other operations happened since. Use the jj Operations view to undo this one.'));
+			return;
+		}
 		const [plan, subject] = kind === 'undo' ? [state.undoPlan, state.undoTarget] : [state.redoPlan, state.redoSubject];
 		if (!plan || !subject) {
 			window.showInformationMessage(kind === 'undo' ? l10n.t('Nothing to undo.') : l10n.t('Nothing to redo.'));
@@ -990,12 +992,7 @@ export class CommandCenter implements Disposable {
 		if (!editor) {
 			return;
 		}
-		await this.moveLinesToParent(editor, (changes, doc) => {
-			const lines = toLineRanges(editor.selections, doc);
-			return changes
-				.map(change => lines.reduce<LineChange | null>((found, range) => found || intersectDiffWithRange(doc, change, range), null))
-				.filter((c): c is LineChange => !!c);
-		});
+		await this.moveLinesToParent(editor, (changes, doc) => selectedParts(changes, editor.selections, doc));
 	}
 
 	/** Quick diff peek "Move to Parent" button: VS Code passes its own line changes for the file. */
@@ -1067,8 +1064,8 @@ export class CommandCenter implements Disposable {
 	 */
 	@command('jj.splitSelectedLines')
 	async splitSelectedLines(uri?: Uri): Promise<void> {
-		const editor = uri ? window.visibleTextEditors.find(e => e.document.uri.toString() === uri.toString()) : window.activeTextEditor;
-		if (!editor || (editor.document.uri.scheme !== 'file' && !isJjUri(editor.document.uri))) {
+		const editor = this.textEditorFor(uri, true);
+		if (!editor) {
 			return;
 		}
 		if (editor.document.isDirty) {
@@ -1081,15 +1078,12 @@ export class CommandCenter implements Disposable {
 		const { repository, commit, file } = target;
 		const doc = editor.document;
 		const original = await workspace.openTextDocument(toJjUri(file, baseRev(commit)));
-		const lines = toLineRanges(editor.selections, doc);
-		const selected = computeLineChanges(original.getText(), doc.getText())
-			.map(change => lines.reduce<LineChange | null>((found, range) => found || intersectDiffWithRange(doc, change, range), null))
-			.filter((c): c is LineChange => !!c);
+		const selected = selectedParts(computeLineChanges(original.getText(), doc.getText()), editor.selections, doc);
 		if (selected.length === 0) {
 			window.showInformationMessage(l10n.t('The selection does not contain any changes.'));
 			return;
 		}
-		const count = selected.reduce((n, c) => n + Math.max(c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1, 1), 0);
+		const count = lineCount(selected);
 		const message = await this.splitDescription(l10n.t('{0} line(s) of {1}', count, path.basename(file.fsPath)));
 		if (message === undefined) {
 			return;
@@ -1166,9 +1160,11 @@ export class CommandCenter implements Disposable {
 		}
 	}
 
-	private textEditorFor(uri: Uri | undefined): TextEditor | undefined {
+	/** The editor showing `uri` (default: the active one), if it shows a file on disk (or with `allowJj`, a jj: revision). */
+	private textEditorFor(uri: Uri | undefined, allowJj = false): TextEditor | undefined {
 		const editor = uri ? window.visibleTextEditors.find(e => e.document.uri.toString() === uri.toString()) : window.activeTextEditor;
-		return editor?.document.uri.scheme === 'file' ? editor : undefined;
+		const docUri = editor?.document.uri;
+		return docUri && (docUri.scheme === 'file' || (allowJj && isJjUri(docUri))) ? editor : undefined;
 	}
 
 	/** The file's content in @'s parent (the base of quick diff), plus the repository. */
@@ -1208,7 +1204,7 @@ export class CommandCenter implements Disposable {
 		}
 		const content = applyLineChanges(original, doc, selected);
 		const rel = relativePath(repository.root, doc.uri.fsPath);
-		const lines = selected.reduce((n, c) => n + Math.max(c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1, 1), 0);
+		const lines = lineCount(selected);
 		await this.mutate(repository, l10n.t('Moving lines to parent…'),
 			() => repository.jj.squashFileContent('@', '@-', rel, content),
 			l10n.t('Moved {0} line(s) of {1} into {2}.', lines, path.basename(rel), shortId(parent.changeId)));
@@ -1259,15 +1255,9 @@ export class CommandCenter implements Disposable {
 		if (doneMessage && opId) {
 			const message = typeof doneMessage === 'function' ? doneMessage() : doneMessage;
 			void window.showInformationMessage(message, l10n.t('Undo')).then(async choice => {
-				if (!choice) {
-					return;
+				if (choice) {
+					await this.undoOrRedo(repository, 'undo', opId).catch(err => this.showError(err));
 				}
-				await repository.refresh();
-				if (repository.undoState.undoTarget?.first.id !== opId) {
-					window.showWarningMessage(l10n.t('Other operations happened since. Use the jj Operations view to undo this one.'));
-					return;
-				}
-				await this.undoOrRedo(repository, 'undo').catch(err => this.showError(err));
 			});
 		}
 	}
@@ -1346,6 +1336,19 @@ async function openDiff({ left, right }: { left: Uri | undefined; right: Uri | u
 	}
 }
 
+/** The parts of `changes` inside the selected lines. */
+function selectedParts(changes: LineChange[], selections: readonly Selection[], doc: TextDocument): LineChange[] {
+	const lines = toLineRanges(selections, doc);
+	return changes
+		.map(change => lines.reduce<LineChange | null>((found, range) => found || intersectDiffWithRange(doc, change, range), null))
+		.filter((c): c is LineChange => !!c);
+}
+
+/** Lines a set of changes covers on the modified side (a pure deletion counts as one). */
+function lineCount(changes: LineChange[]): number {
+	return changes.reduce((n, c) => n + Math.max(c.modifiedEndLineNumber - c.modifiedStartLineNumber + 1, 1), 0);
+}
+
 /** Our own line change for the hunk VS Code's gutter peek passed (same base, so same ranges). */
 function sameHunk(ours: LineChange[], target: LineChange): LineChange[] {
 	return ours.filter(c => c.modifiedStartLineNumber === target.modifiedStartLineNumber && c.modifiedEndLineNumber === target.modifiedEndLineNumber);
@@ -1355,13 +1358,12 @@ function paths(repository: Repository, resources: Resource[]): string[] {
 	return resources.map(r => relativePath(repository.root, r.resourceUri.fsPath));
 }
 
-
-/** A change's first description line, or a placeholder. */
 /** Title of a change's whole-diff tab (graph double-click). */
 function changeDiffTitle(commit: JjCommit): string {
 	return `${shortId(commit.changeId)}: ${changeTitle(commit)}`;
 }
 
+/** A change's first description line, or a placeholder. */
 function changeTitle(commit: JjCommit): string {
 	return firstLine(commit.description) || l10n.t('(no description set)');
 }

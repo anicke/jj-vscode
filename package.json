@@ -1303,7 +1303,7 @@
 		]
 	},
 	"scripts": {
-		"compile": "tsc -p ./ --noEmit && tsc -p tsconfig.webview.json --noEmit && node esbuild.mjs",
+		"compile": "npm run typecheck && node esbuild.mjs",
 		"watch": "node esbuild.mjs --watch",
 		"typecheck": "tsc -p ./ --noEmit && tsc -p tsconfig.webview.json --noEmit",
 		"test:backend": "node esbuild.mjs --test && node --test dist-test/*.test.js",

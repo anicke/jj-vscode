@@ -125,8 +125,13 @@ export function layout(commits: GraphNodeInput[]): GraphLayout {
 
 // --- Rebase preview ---------------------------------------------------------------------------
 
+/** What `jj rebase` moves: -r (just these), -s (these and descendants), -b (whole branch). */
 export type RebaseMode = 'revision' | 'source' | 'branch';
+/** Where it goes: -o (onto), -A (insert after), -B (insert before). */
 export type RebasePlacement = 'onto' | 'after' | 'before';
+
+export const REBASE_MODE_FLAG: Record<RebaseMode, string> = { revision: '-r', source: '-s', branch: '-b' };
+export const REBASE_PLACEMENT_FLAG: Record<RebasePlacement, string> = { onto: '-o', after: '-A', before: '-B' };
 
 export interface RebaseOp {
 	mode: RebaseMode;

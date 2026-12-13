@@ -20,22 +20,15 @@ const integrationOptions = [
 const options = test
 	? {
 		// Backend tests run in plain Node (no VS Code), so only vscode-free modules are bundled.
+		...common,
 		entryPoints: readdirSync('src/test').filter(f => f.endsWith('.test.ts')).map(f => `src/test/${f}`),
 		outdir: 'dist-test',
-		bundle: true,
-		platform: 'node',
-		format: 'cjs',
-		target: 'node20',
-		sourcemap: true,
 	}
 	: {
 		// askpass-main runs outside VS Code (spawned by git via askpass.sh), so it is its own bundle.
+		...common,
 		entryPoints: { main: 'src/main.ts', 'askpass-main': 'src/askpass-main.ts' },
 		outdir: 'dist',
-		bundle: true,
-		platform: 'node',
-		format: 'cjs',
-		target: 'node20',
 		external: ['vscode'],
 		sourcemap: !production,
 		minify: production,

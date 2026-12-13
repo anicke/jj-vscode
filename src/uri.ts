@@ -5,6 +5,7 @@
  *  Adapted from microsoft/vscode extensions/git/src/uri.ts for the `jj:` scheme.
  *--------------------------------------------------------------------------------------------*/
 
+import * as path from 'path';
 import { Uri } from 'vscode';
 
 export const JJ_SCHEME = 'jj';
@@ -40,6 +41,24 @@ export const PARENTS_PREFIX = 'parents:';
 /** The diff base of a commit: its parent's commit id, or the merged parents tree of a merge. */
 export function baseRev(commit: { commitId: string; parents: string[] }): string {
 	return commit.parents.length === 1 ? commit.parents[0] : `${PARENTS_PREFIX}${commit.commitId}`;
+}
+
+export interface DiffSides {
+	left: Uri | undefined;
+	right: Uri | undefined;
+}
+
+/**
+ * The two sides of a changed file's diff. `before`: the revision of the left side (undefined:
+ * none). `after`: the revision of the right side (undefined: the file on disk, editable).
+ * Added files have no left side, removed ones no right side.
+ */
+export function diffSides(root: string, change: { path: string; source: string; status: string }, before: string | undefined, after: string | undefined): DiffSides {
+	const file = Uri.file(path.join(root, change.path));
+	return {
+		left: change.status === 'added' || !before ? undefined : toJjUri(Uri.file(path.join(root, change.source)), before),
+		right: change.status === 'removed' ? undefined : after ? toJjUri(file, after) : file,
+	};
 }
 
 export function toJjUri(uri: Uri, rev: string, options: JjUriOptions = {}): Uri {

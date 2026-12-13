@@ -90,16 +90,14 @@ export class GraphView implements WebviewViewProvider, Disposable {
 			case 'expand': {
 				const n = node(msg.id);
 				if (n) {
-					const files = await n.repository.jj.getChanges(n.commit.commitId);
-					this.post({ type: 'files', id: msg.id, files: files.map(f => ({ path: f.path, status: f.status, conflict: f.conflict })) });
+					this.post({ type: 'files', id: msg.id, files: await n.repository.jj.getChanges(n.commit.commitId) });
 				}
 				break;
 			}
 			case 'openFile': {
 				const n = node(msg.id);
-				const change = n && (await n.repository.jj.getChanges(n.commit.commitId)).find(f => f.path === msg.path);
-				if (n && change) {
-					await commands.executeCommand('jj.change.openFile', new ChangeFileNode(n.repository, n.commit, change));
+				if (n) {
+					await commands.executeCommand('jj.change.openFile', new ChangeFileNode(n.repository, n.commit, msg.file));
 				}
 				break;
 			}
