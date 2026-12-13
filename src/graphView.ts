@@ -113,7 +113,7 @@ export class GraphView implements WebviewViewProvider, Disposable {
 				if (!repository) {
 					break;
 				}
-				this.pendingHighlight = msg.op.sources.map(id => repository.log.find(c => c.commitId === id)?.changeId).filter((x): x is string => !!x);
+				this.pendingHighlight = msg.op.sources.map(id => repository.log.get(id)?.changeId).filter((x): x is string => !!x);
 				await commands.executeCommand('jj.change.rebaseDirect', repository, msg.op);
 				break;
 			}
@@ -152,7 +152,7 @@ export class GraphView implements WebviewViewProvider, Disposable {
 		return {
 			type: 'state',
 			repoRoot: repository?.root ?? '',
-			commits: (repository?.log ?? []).map(toGraphCommit),
+			commits: (repository?.log.commits ?? []).map(toGraphCommit),
 			highlight,
 		};
 	}
@@ -177,7 +177,7 @@ export class GraphView implements WebviewViewProvider, Disposable {
 
 /** The commit `commitId` from a repository's log, as a graph ChangeNode. */
 function nodeFor(repository: Repository | undefined, commitId: string): ChangeNode | undefined {
-	const commit = repository?.log.find(c => c.commitId === commitId);
+	const commit = repository?.log.get(commitId);
 	return repository && commit ? new ChangeNode(repository, commit, 'graph') : undefined;
 }
 

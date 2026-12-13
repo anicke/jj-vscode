@@ -54,15 +54,15 @@ test('Changes view lists the stack and expands a change to its files', async ({ 
 	const b = nodes.find(n => n.commit.description === 'B\n')!;
 	const files = await changesView.getChildren(b);
 	assert.equal(files.length, 1);
-	assert.ok(repository.log.length >= 4);
-	for (const c of repository.log) {
+	assert.ok(repository.log.commits.length >= 4);
+	for (const c of repository.log.commits) {
 		assert.ok(c.changeIdPrefix.length > 0 && c.changeId.startsWith(c.changeIdPrefix), `${c.changeIdPrefix} is a prefix of ${c.changeId}`);
 	}
 });
 
 test('move up (rebase) through the command, then undo it', async ({ model, changesView }) => {
 	const repository = model.repositories[0];
-	const order = () => repository.log.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => c.description.trim());
+	const order = () => repository.log.commits.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => c.description.trim());
 	assert.deepEqual(order(), ['C', 'B', 'A']);
 
 	const nodes = await changesView.getChildren() as ChangeNode[];
@@ -236,8 +236,8 @@ test('graph view: state, a drop (rebase message), and webview context-menu comma
 		await jj.commit(name);
 	}
 	await repository.refresh();
-	const find = (d: string) => repository.log.find(c => c.description === `${d}\n`)!;
-	const order = () => repository.log.filter(c => /^g\d\n$/.test(c.description)).map(c => c.description.trim());
+	const find = (d: string) => repository.log.commits.find(c => c.description === `${d}\n`)!;
+	const order = () => repository.log.commits.filter(c => /^g\d\n$/.test(c.description)).map(c => c.description.trim());
 	assert.deepEqual(order(), ['g3', 'g2', 'g1']);
 
 	// The state the webview renders.
@@ -303,7 +303,7 @@ test('gerrit: upload a change, submit it on the server, fetch, clean up the land
 		execFileSync('git', ['--git-dir', remote, 'update-ref', 'refs/heads/main', 'refs/for/main']);
 		await commands.executeCommand('jj.git.fetch', repository.sourceControl);
 		await waitFor('submitted change cleaned up', () =>
-			!repository.log.some(c => c.changeId === change.changeId && !c.immutable), 20000);
+			!repository.log.commits.some(c => c.changeId === change.changeId && !c.immutable), 20000);
 		assert.ok(answers.some(a => a.includes('submitted in Gerrit')), `asked about cleanup: ${JSON.stringify(answers)}`);
 		assert.equal(fs.readFileSync(path.join(repository.root, 'gerrit.txt'), 'utf8'), 'for review\n', 'content is on trunk');
 	} finally {

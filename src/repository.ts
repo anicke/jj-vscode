@@ -15,6 +15,7 @@ import {
 } from 'vscode';
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
+import { ChangeLog } from './changeLog';
 import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjFileStatus, JjOperation, JjRepository, SYNC_COUNT_CAP, SyncStatus } from './jj';
 import { statusLetter } from './status';
 import { baseRev, diffSides, DiffSides, toJjUri } from './uri';
@@ -119,9 +120,9 @@ export class Repository implements Disposable {
 		return setting === 'on' || (setting === 'auto' && !!(g.defaultRemote || g.defaultRemoteBranch || g.reviewUrl));
 	}
 
-	private _log: JjCommit[] = [];
+	private _log = ChangeLog.empty;
 	/** Changes shown in the jj Changes view, in `jj log` order. */
-	get log(): JjCommit[] { return this._log; }
+	get log(): ChangeLog { return this._log; }
 
 	private _operations: JjOperation[] = [];
 	get operations(): JjOperation[] { return this._operations; }
@@ -306,7 +307,7 @@ export class Repository implements Disposable {
 			this._workingCopy = workingCopy;
 			this._parents = parents;
 			this._operations = operations;
-			this._log = log;
+			this._log = new ChangeLog(log);
 			this._undoState = computeUndoState(operations);
 
 			const base = baseRev(workingCopy);

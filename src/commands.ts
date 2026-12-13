@@ -131,7 +131,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.editPick', { repository: true })
 	async editPick(repository: Repository): Promise<void> {
 		type Pick = QuickPickItem & { commit: JjCommit };
-		const picks: Pick[] = repository.log.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => ({
+		const picks: Pick[] = repository.log.commits.filter(c => !c.immutable && !c.currentWorkingCopy).map(c => ({
 			label: changeTitle(c),
 			description: [shortId(c.changeId), ...c.bookmarkLabels].join('  '),
 			commit: c,
@@ -434,8 +434,8 @@ export class CommandCenter implements Disposable {
 	@command('jj.change.squash')
 	async squashChangeIntoParent(node: ChangeNode): Promise<void> {
 		const { commit, repository } = node;
-		const parent = repository.log.find(c => c.commitId === commit.parents[0]) ?? (await repository.jj.getCommits(commit.parents[0]))[0];
-		if (commit.parents.length !== 1 || !parent || parent.immutable) {
+		const parent = commit.parents.length === 1 ? repository.log.onlyParent(commit) ?? (await repository.jj.getCommits(commit.parents[0]))[0] : undefined;
+		if (!parent || parent.immutable) {
 			window.showWarningMessage(l10n.t('{0} has no single mutable parent to squash into.', shortId(commit.changeId)));
 			return;
 		}
@@ -465,14 +465,14 @@ export class CommandCenter implements Disposable {
 		}
 		const { commit, repository } = node;
 		if (direction === 'up') {
-			const children = repository.log.filter(c => c.parents.includes(commit.commitId));
+			const children = repository.log.children(commit.commitId);
 			if (children.length !== 1) {
 				window.setStatusBarMessage(l10n.t('Can only move up a change with exactly one child.'), 4000);
 				return;
 			}
 			await this.rebase(repository, [commit], 'revision', 'after', children[0]);
 		} else {
-			const parent = commit.parents.length === 1 ? repository.log.find(c => c.commitId === commit.parents[0]) : undefined;
+			const parent = repository.log.onlyParent(commit);
 			if (!parent || parent.immutable) {
 				window.setStatusBarMessage(l10n.t('Can only move down onto a single mutable parent.'), 4000);
 				return;
@@ -484,7 +484,7 @@ export class CommandCenter implements Disposable {
 	/** From the graph: the drop already says exactly which rebase, so no picker. */
 	@command('jj.change.rebaseDirect')
 	async rebaseDirect(repository: Repository, op: RebaseOp): Promise<void> {
-		const commit = (id: string) => repository.log.find(c => c.commitId === id);
+		const commit = (id: string) => repository.log.get(id);
 		const sources = op.sources.map(commit).filter((c): c is JjCommit => !!c);
 		const target = commit(op.target);
 		if (sources.length > 0 && target) {
@@ -508,7 +508,7 @@ export class CommandCenter implements Disposable {
 		const picks: Pick[] = [
 			{ label: l10n.t('$(symbol-misc) Enter a revset…'), revset: true },
 			{ label: '', kind: QuickPickItemKind.Separator },
-			...repository.log.filter(c => !sourceIds.has(c.commitId) && !c.root).map(c => ({
+			...repository.log.commits.filter(c => !sourceIds.has(c.commitId) && !c.root).map(c => ({
 				label: `${c.currentWorkingCopy ? '@ ' : ''}${changeTitle(c)}`,
 				description: [shortId(c.changeId), ...c.bookmarks].join('  '),
 				commit: c,
@@ -576,11 +576,11 @@ export class CommandCenter implements Disposable {
 		if (!this.rebasable(sources)) {
 			return;
 		}
-		const conflictsBefore = new Set(repository.log.filter(c => c.conflict).map(c => c.changeId));
+		const conflictsBefore = repository.log.conflicted();
 		await this.mutate(repository, l10n.t('Rebasing…'),
 			() => repository.jj.rebase(mode, sources.map(ref), placement, [ref(target)]),
 			() => {
-				const newConflicts = repository.log.filter(c => c.conflict && !conflictsBefore.has(c.changeId)).length;
+				const newConflicts = [...repository.log.conflicted()].filter(id => !conflictsBefore.has(id)).length;
 				const done = l10n.t('Rebased {0}.', sources.map(c => shortId(c.changeId)).join(', '));
 				return newConflicts > 0 ? `${done} ${l10n.t('⚠ {0} change(s) now have conflicts.', newConflicts)}` : done;
 			});
