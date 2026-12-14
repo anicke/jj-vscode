@@ -11,6 +11,10 @@ repositories; VS Code's Git extension would show the same repository a second ti
 extension offers to turn it off for that workspace (also **jj: Disable / Enable Git Extension for
 This Workspace** in the Command Palette). Tested on Linux and Windows against jj 0.44 and the latest release.
 
+**Several repositories:** each jj repository in the workspace gets its own Source Control entry:
+the one holding a workspace folder, those in its subfolders (`jj.repositoryScanMaxDepth` levels
+down, e.g. colocated submodules), and any deeper one as soon as you open a file in it.
+
 ## Working copy
 
 The **Source Control** view shows the working-copy change (@) and its parent (@-):
@@ -160,6 +164,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
 | `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
 | `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |
+| `jj.repositoryScanMaxDepth` | `1` | Folder levels below each workspace folder searched for nested repositories (`0` = none). Deeper ones open when you open one of their files. |
+| `jj.repositoryScanIgnoredFolders` | `["node_modules"]` | Folder names skipped by that search (hidden folders always are). |
 | `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |
 
 ## More

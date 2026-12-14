@@ -1171,6 +1171,18 @@
 					"default": 100,
 					"description": "Number of operations to load in the jj Operations view."
 				},
+				"jj.repositoryScanMaxDepth": {
+					"type": "number",
+					"default": 1,
+					"minimum": 0,
+					"description": "How many folder levels below each workspace folder to look for nested jj repositories (1 = immediate subfolders, 0 = none). Repositories deeper down open when you open one of their files."
+				},
+				"jj.repositoryScanIgnoredFolders": {
+					"type": "array",
+					"items": { "type": "string" },
+					"default": ["node_modules"],
+					"description": "Folder names skipped when looking for nested jj repositories. Hidden folders (starting with a dot) are always skipped."
+				},
 				"jj.promptToDisableGitInColocatedRepos": {
 					"type": "boolean",
 					"default": true,

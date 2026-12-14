@@ -14,6 +14,7 @@ import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isStaleWorki
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 import { firstLine } from '../format';
+import { findJjRoot, findNestedJjRoots } from '../discovery';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
 
@@ -120,6 +121,22 @@ test('a workspace whose change another workspace rewrote is detected as stale an
 	await otherRepo.updateStale();
 	await otherRepo.getWorkingCopy();
 	assert.equal(read(other, 'b.txt'), 'b\n');
+});
+
+test('findNestedJjRoots: subfolders holding .jj, by depth, skipping ignored, hidden and symlinked folders', async () => {
+	const top = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-scan-'));
+	const repo = (...p: string[]) => { fs.mkdirSync(path.join(top, ...p, '.jj'), { recursive: true }); return path.join(top, ...p); };
+	const a = repo('a');
+	const aInner = repo('a', 'inner'); // nested in another repository (a submodule)
+	const deep = repo('x', 'y', 'deep');
+	repo('node_modules', 'pkg');
+	repo('.hidden', 'r');
+	fs.symlinkSync(a, path.join(top, 'link'), 'junction'); // junction: no admin rights needed on Windows
+
+	assert.deepEqual(await findNestedJjRoots(top, 0, []), []);
+	assert.deepEqual(await findNestedJjRoots(top, 1, ['node_modules']), [a]);
+	assert.deepEqual(await findNestedJjRoots(top, 3, ['node_modules']), [a, aInner, deep]);
+	assert.equal(findJjRoot(path.join(aInner, 'src')), aInner);
 });
 
 test('firstLine skips leading blank lines', () => {

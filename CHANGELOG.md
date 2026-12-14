@@ -10,6 +10,10 @@
   original along.
 - A stale working copy (another workspace rewrote its change) no longer freezes the views
   silently: you're offered **Update Working Copy** (`jj workspace update-stale`).
+- **Nested repositories**: jj repositories in subfolders of a workspace folder (e.g. colocated
+  submodules) open too, each with its own Source Control entry (`jj.repositoryScanMaxDepth`,
+  default 1; `jj.repositoryScanIgnoredFolders`), and a deeper one opens when you open one of
+  its files.
 - A description that starts with a blank line shows its first real line instead of
   "(no description set)".
 

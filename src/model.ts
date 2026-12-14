@@ -2,13 +2,17 @@
  *  Repository discovery and lifecycle.
  *
  *  Follows the shape of microsoft/vscode extensions/git/src/model.ts (open repositories per
- *  workspace folder, `getRepository(uri)` by longest root, open/close events), much reduced:
- *  a jj workspace is found by walking up from each workspace folder looking for `.jj/`.
+ *  workspace folder, `getRepository(uri)` by longest root, open/close events), much reduced.
+ *  A jj workspace is found by walking up from each workspace folder looking for `.jj/`, by
+ *  scanning the folder's subfolders (`jj.repositoryScanMaxDepth`), and by walking up from
+ *  each file opened inside a workspace folder. jj skips folders holding their own `.jj` or
+ *  `.git`, so a nested repository's files never show up in the outer one.
  *--------------------------------------------------------------------------------------------*/
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, QuickPickItem, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
+import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, QuickPickItem, TextEditor, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
+import { findJjRoot, findNestedJjRoots } from './discovery';
 import { Jj } from './jj';
 import { Repository } from './repository';
 import { ScmView } from './scmView';
@@ -39,13 +43,46 @@ export class Model implements Disposable {
 			}
 			void Promise.all(added.map(f => this.scanFolder(f)));
 		}));
-		this.isInitialized = Promise.all((workspace.workspaceFolders ?? []).map(f => this.scanFolder(f))).then(() => undefined);
+		this.disposables.push(workspace.onDidChangeConfiguration(e => {
+			if (e.affectsConfiguration('jj.repositoryScanMaxDepth') || e.affectsConfiguration('jj.repositoryScanIgnoredFolders')) {
+				void this.scanWorkspaceFolders();
+			}
+		}));
+		this.disposables.push(window.onDidChangeVisibleTextEditors(editors => this.openRepositoriesOf(editors)));
+		this.isInitialized = this.scanWorkspaceFolders().then(() => this.openRepositoriesOf(window.visibleTextEditors));
 	}
 
+	private async scanWorkspaceFolders(): Promise<void> {
+		await Promise.all((workspace.workspaceFolders ?? []).map(f => this.scanFolder(f)));
+	}
+
+	/** The repository holding the folder (or one above it), and those in its subfolders. */
 	private async scanFolder(folder: WorkspaceFolder): Promise<void> {
 		const root = findJjRoot(folder.uri.fsPath);
-		if (root) {
-			await this.openRepository(root);
+		const config = workspace.getConfiguration('jj', folder.uri);
+		const nested = await findNestedJjRoots(folder.uri.fsPath,
+			config.get<number>('repositoryScanMaxDepth', 1),
+			config.get<string[]>('repositoryScanIgnoredFolders', ['node_modules']));
+		for (const r of [...(root ? [root] : []), ...nested]) {
+			await this.openRepository(r);
+		}
+	}
+
+	/**
+	 * Open the repository of each file shown in an editor, if it is inside a workspace folder
+	 * and not open yet: finds repositories deeper than the scan goes (like VS Code's Git).
+	 */
+	private async openRepositoriesOf(editors: readonly TextEditor[]): Promise<void> {
+		const folders = (workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
+		for (const editor of editors) {
+			const uri = editor.document.uri;
+			if (uri.scheme !== 'file' || !folders.some(f => isDescendant(f, uri.fsPath))) {
+				continue;
+			}
+			const root = findJjRoot(path.dirname(uri.fsPath));
+			if (root && !this.openRepositories.some(r => pathEquals(r.repository.root, root))) {
+				await this.openRepository(root);
+			}
 		}
 	}
 
@@ -76,8 +113,8 @@ export class Model implements Disposable {
 		const remainingFolders = (workspace.workspaceFolders ?? []).map(f => f.uri.fsPath);
 		for (const open of [...this.openRepositories]) {
 			const root = open.repository.root;
-			const stillUsed = remainingFolders.some(f => isDescendant(root, f) || isDescendant(f, root));
-			if (isDescendant(root, folder.uri.fsPath) && !stillUsed) {
+			const related = (f: string) => isDescendant(root, f) || isDescendant(f, root);
+			if (related(folder.uri.fsPath) && !remainingFolders.some(related)) {
 				this.openRepositories = this.openRepositories.filter(r => r !== open);
 				open.disposable.dispose();
 				open.repository.dispose();
@@ -185,23 +222,4 @@ export async function pickRepository(repositories: Repository[], placeholder: st
 	});
 	quickPick.dispose();
 	return pick?.repository;
-}
-
-/** Walk up from `start` looking for a directory containing `.jj/`. */
-export function findJjRoot(start: string): string | undefined {
-	let dir = path.resolve(start);
-	for (; ;) {
-		try {
-			if (fs.statSync(path.join(dir, '.jj')).isDirectory()) {
-				return dir;
-			}
-		} catch {
-			// not here
-		}
-		const parent = path.dirname(dir);
-		if (parent === dir) {
-			return undefined;
-		}
-		dir = parent;
-	}
 }

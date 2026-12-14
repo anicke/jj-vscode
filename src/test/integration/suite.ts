@@ -510,6 +510,40 @@ test('graph webview loads inside VS Code (CSP, script URI) and talks back', asyn
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);
 });
 
+test('nested repositories: found by the folder scan and from opened files; the outer one never lists their files', async ({ model }) => {
+	const outer = model.repositories[0];
+	const init = (dir: string, ...flags: string[]) => {
+		fs.mkdirSync(dir, { recursive: true });
+		execFileSync(process.env.JJ_PATH || 'jj', ['git', 'init', ...flags], { cwd: dir, stdio: 'ignore' });
+	};
+	const sub = path.join(outer.root, 'nested-sub'); // like a colocated submodule
+	init(sub, '--colocate');
+	fs.writeFileSync(path.join(sub, 's.txt'), 's\n');
+	const deep = path.join(outer.root, 'nested-deep', 'a', 'b'); // deeper than the scan goes
+	init(deep, '--no-colocate');
+	fs.writeFileSync(path.join(deep, 'd.txt'), 'd\n');
+
+	// A scan setting change rescans the workspace folders.
+	const config = workspace.getConfiguration('jj');
+	await config.update('repositoryScanMaxDepth', 2, vscode.ConfigurationTarget.Global);
+	try {
+		await waitFor('nested-sub opened by the scan', () => model.repositories.find(r => r.root === sub));
+		assert.ok(!model.repositories.some(r => r.root === deep), 'three levels down: not scanned');
+
+		const file = Uri.file(path.join(deep, 'd.txt'));
+		await window.showTextDocument(file);
+		const inner = await waitFor('nested-deep opened from the open file', () => model.repositories.find(r => r.root === deep));
+		assert.equal(model.getRepository(file), inner, 'a file belongs to its innermost repository');
+		await waitFor('inner working copy lists d.txt', () => inner.changes.some(c => c.path === 'd.txt'));
+
+		await outer.refresh(true);
+		assert.deepEqual(outer.changes.filter(c => c.path.startsWith('nested-')), [], 'jj skips nested repositories');
+	} finally {
+		await config.update('repositoryScanMaxDepth', undefined, vscode.ConfigurationTarget.Global);
+		await commands.executeCommand('workbench.action.closeAllEditors');
+	}
+});
+
 const TEST_TIMEOUT_MS = 60_000;
 
 export async function run(): Promise<void> {
