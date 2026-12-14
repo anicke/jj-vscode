@@ -14,7 +14,7 @@ import { shortId } from './format';
 import { GerritFlow } from './gerritFlow';
 import type { RebaseOp } from './graph/rebase';
 import { GraphView } from './graphView';
-import { baseRev, BookmarkBackwardsError, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { baseRev, BookmarkBackwardsError, changePaths, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { LineChange } from './lineDiff';
 import { Model, pickRepository, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
@@ -23,7 +23,6 @@ import { Repository } from './repository';
 import { Resource } from './scmView';
 import { changeDiffTitle, changeTitle, describeCommit, openChanges, Ui } from './ui';
 import { operationLabel } from './undoStack';
-import { relativePath } from './util';
 
 interface CommandOptions {
 	/** Resolve the repository from the arguments (SourceControl, Resource, or a quick pick). */
@@ -238,13 +237,13 @@ export class CommandCenter implements Disposable {
 			return;
 		}
 		const commitId = revision === '@' ? repository.workingCopy!.commitId : repository.parents[0].commitId;
-		await this.ui.mutate(repository, l10n.t('Discarding…'), jj => jj.restore(commitId, paths(repository, resources)), l10n.t('Discarded changes to {0}.', what));
+		await this.ui.mutate(repository, l10n.t('Discarding…'), jj => jj.restore(commitId, paths(resources)), l10n.t('Discarded changes to {0}.', what));
 	}
 
 	@command('jj.squash')
 	async squash(resource: Resource, selection?: Resource[]): Promise<void> {
 		const { repository, resources } = selected(resource, selection);
-		await this.ui.mutate(repository, l10n.t('Moving to parent…'), jj => jj.squash('@', '@-', paths(repository, resources)), l10n.t('Moved {0} file(s) into the parent change.', resources.length));
+		await this.ui.mutate(repository, l10n.t('Moving to parent…'), jj => jj.squash('@', '@-', paths(resources)), l10n.t('Moved {0} file(s) into the parent change.', resources.length));
 	}
 
 	@command('jj.squashAll', { repository: true })
@@ -255,7 +254,7 @@ export class CommandCenter implements Disposable {
 	@command('jj.unsquash')
 	async unsquash(resource: Resource, selection?: Resource[]): Promise<void> {
 		const { repository, resources } = selected(resource, selection);
-		await this.ui.mutate(repository, l10n.t('Moving to working copy…'), jj => jj.squash('@-', '@', paths(repository, resources)), l10n.t('Moved {0} file(s) into the working copy.', resources.length));
+		await this.ui.mutate(repository, l10n.t('Moving to working copy…'), jj => jj.squash('@-', '@', paths(resources)), l10n.t('Moved {0} file(s) into the working copy.', resources.length));
 	}
 
 	// --- Undo / redo / operations -------------------------------------------------------------
@@ -698,7 +697,7 @@ export class CommandCenter implements Disposable {
 		}, (_progress, token) => {
 			const abort = new AbortController();
 			token.onCancellationRequested(() => abort.abort());
-			return repository.run(jj => jj.resolveWith(program, args, paths(repository, resources), abort.signal));
+			return repository.run(jj => jj.resolveWith(program, args, paths(resources), abort.signal));
 		});
 
 		if (resolved) {
@@ -823,6 +822,6 @@ async function openDiff({ left, right }: { left: Uri | undefined; right: Uri | u
 	}
 }
 
-function paths(repository: Repository, resources: Resource[]): string[] {
-	return resources.map(r => relativePath(repository.root, r.resourceUri.fsPath));
+function paths(resources: Resource[]): string[] {
+	return resources.flatMap(r => changePaths(r.change));
 }

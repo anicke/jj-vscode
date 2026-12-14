@@ -8,8 +8,9 @@ export function shortId(id: string): string {
 	return id.slice(0, 8);
 }
 
+/** The first non-blank line: jj keeps a description's leading blank lines. */
 export function firstLine(text: string): string {
-	return text.split('\n')[0];
+	return text.split('\n').find(l => l.trim()) ?? '';
 }
 
 /** Fills `{0}`-style placeholders; the extension passes `l10n.t` instead to translate. */

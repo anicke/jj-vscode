@@ -5,6 +5,13 @@
 - The Source Control row no longer shows the last operation; the jj Operations view has it.
 - The Source Control title bar no longer has undo/redo buttons; use the jj Operations view's
   buttons, Ctrl+Z / Ctrl+Shift+Z in Source Control and the jj views, or Alt+J U / Alt+J R.
+- Discarding or moving (↓ / ↑) a renamed file now acts on the whole rename; before, the
+  deleted source was left behind. Splitting out a copied file no longer takes edits to the
+  original along.
+- A stale working copy (another workspace rewrote its change) no longer freezes the views
+  silently: you're offered **Update Working Copy** (`jj workspace update-stale`).
+- A description that starts with a blank line shows its first real line instead of
+  "(no description set)".
 
 ## 0.2.1
 

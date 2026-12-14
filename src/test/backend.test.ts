@@ -10,9 +10,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { BookmarkBackwardsError, changeIdFromTrailers, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
+import { firstLine } from '../format';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
 
@@ -76,6 +77,55 @@ test('restore and squash only touch the given files and never open an editor', a
 	assert.deepEqual(await repo.getChanges(wc.commitId), []);
 	assert.equal(read(root, 'b.txt'), 'b\n');
 	assert.equal(read(root, 'a.txt'), 'a2\n');
+});
+
+test('discarding a rename restores the source; discarding a copy leaves the source alone', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'old.txt', 'line 1\nline 2\nline 3\n');
+	write(root, 'orig.txt', 'one\ntwo\nthree\n');
+	await repo.commit('base');
+	fs.renameSync(path.join(root, 'old.txt'), path.join(root, 'new.txt'));
+	let wc = await repo.getWorkingCopy();
+	const [rename] = await repo.getChanges(wc.commitId);
+	assert.equal(rename.status, 'renamed');
+	await repo.restore('@', changePaths(rename));
+	wc = await repo.getWorkingCopy();
+	assert.deepEqual(await repo.getChanges(wc.commitId), [], 'the whole rename is undone');
+	assert.equal(read(root, 'old.txt'), 'line 1\nline 2\nline 3\n');
+
+	// A copy plus an edit of the original (jj reports the copy with the original as source).
+	fs.copyFileSync(path.join(root, 'orig.txt'), path.join(root, 'orig.txt.bak'));
+	write(root, 'orig.txt', 'one\ntwo\nthree\nfour\n');
+	wc = await repo.getWorkingCopy();
+	const copy = (await repo.getChanges(wc.commitId)).find(c => c.path === 'orig.txt.bak')!;
+	if (copy.status === 'copied') {
+		assert.deepEqual(changePaths(copy), ['orig.txt.bak']);
+	}
+	await repo.restore('@', changePaths(copy));
+	assert.ok(!fs.existsSync(path.join(root, 'orig.txt.bak')));
+	assert.equal(read(root, 'orig.txt'), 'one\ntwo\nthree\nfour\n', 'the edit of the original is kept');
+});
+
+test('a workspace whose change another workspace rewrote is detected as stale and updated', async () => {
+	const { root, repo, jj } = await makeRepo();
+	write(root, 'a.txt', 'a\n');
+	await repo.commit('base');
+	const other = `${root}-ws2`;
+	await jj.exec(root, ['workspace', 'add', '--name', 'ws2', other]);
+	const otherRepo = jj.open(other);
+	write(root, 'b.txt', 'b\n');
+	await jj.exec(root, ['squash', '--into', 'ws2@']);
+
+	await assert.rejects(otherRepo.getWorkingCopy(), err => isStaleWorkingCopy(err));
+	await otherRepo.updateStale();
+	await otherRepo.getWorkingCopy();
+	assert.equal(read(other, 'b.txt'), 'b\n');
+});
+
+test('firstLine skips leading blank lines', () => {
+	assert.equal(firstLine('\nfirst was empty\n\nblah\n'), 'first was empty');
+	assert.equal(firstLine('title\nbody'), 'title');
+	assert.equal(firstLine(''), '');
 });
 
 /** What the jj.undo / jj.redo commands do (minus UI). */

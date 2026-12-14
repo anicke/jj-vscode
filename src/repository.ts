@@ -10,11 +10,11 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { Disposable, Event, EventEmitter, FileSystemWatcher, LogOutputChannel, RelativePattern, Uri, workspace } from 'vscode';
+import { Disposable, Event, EventEmitter, FileSystemWatcher, l10n, LogOutputChannel, RelativePattern, Uri, window, workspace } from 'vscode';
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { ChangeLog } from './changeLog';
-import { FetchOptions, GerritConfig, JjCommit, JjFileChange, JjOperation, JjRepository, resolveRevision, SyncStatus } from './jj';
+import { FetchOptions, GerritConfig, isStaleWorkingCopy, JjCommit, JjFileChange, JjOperation, JjRepository, resolveRevision, SyncStatus } from './jj';
 import { anyEvent, dispose, filterEvent } from './util';
 import { computeUndoState, UndoState } from './undoStack';
 
@@ -237,11 +237,39 @@ export class Repository implements Disposable {
 			this._gerrit = gerrit;
 			this._sync = sync;
 			this.lastOpHeads = opHeads;
+			this.staleOffered = false;
 			this._onDidChange.fire();
 		} catch (err) {
 			this.forceRefresh ||= force;
 			this.logger.error(`Refresh failed for ${this.root}: ${err}`);
+			if (isStaleWorkingCopy(err)) {
+				void this.offerUpdateStale();
+			}
 		}
+	}
+
+	/** Shown once per stale spell: every refresh fails until the workspace is updated. */
+	private staleOffered = false;
+
+	private async offerUpdateStale(): Promise<void> {
+		if (this.staleOffered) {
+			return;
+		}
+		this.staleOffered = true;
+		const update = l10n.t('Update Working Copy');
+		const choice = await window.showWarningMessage(
+			l10n.t('The working copy of {0} is stale: another workspace rewrote its change. Update it (jj workspace update-stale)? Edits made here since are kept in a divergent copy of the change.', path.basename(this.root)),
+			update);
+		if (choice !== update) {
+			return;
+		}
+		try {
+			await this.jj.updateStale();
+		} catch (err) {
+			window.showErrorMessage(l10n.t('jj: {0}', err instanceof Error ? err.message : String(err)));
+		}
+		this.staleOffered = false;
+		await this.refresh(true);
 	}
 
 	/**

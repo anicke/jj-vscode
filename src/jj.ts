@@ -26,6 +26,11 @@ export interface Logger {
 /** setBookmark: the move is backwards or sideways and was not allowed. */
 export class BookmarkBackwardsError extends Error { }
 
+/** jj refuses to run because another workspace rewrote this one's working-copy change. */
+export function isStaleWorkingCopy(err: unknown): boolean {
+	return err instanceof JjError && /working copy is stale/i.test(err.stderr);
+}
+
 export class JjError extends Error {
 	constructor(
 		message: string,
@@ -150,6 +155,15 @@ export interface JjFileChange {
 	/** Repo-relative source path (differs from `path` for renames and copies). */
 	source: string;
 	conflict: boolean;
+}
+
+/**
+ * The paths a command must name to act on all of `change`: a rename is the new path plus the
+ * deleted source (naming only the new path would leave half a rename behind). A copy leaves its
+ * source in place, so the source is not part of it.
+ */
+export function changePaths(change: Pick<JjFileChange, 'status' | 'path' | 'source'>): string[] {
+	return change.status === 'renamed' && change.source !== change.path ? [change.source, change.path] : [change.path];
 }
 
 export interface JjOperation {
@@ -769,6 +783,14 @@ export class JjRepository {
 	}
 
 	// Mutations. These snapshot first (jj's default), so pending edits are never lost.
+
+	/**
+	 * `jj workspace update-stale`: check out @ again after another workspace rewrote it. Edits not
+	 * yet snapshotted are kept in a divergent copy of the change.
+	 */
+	async updateStale(): Promise<void> {
+		await this.exec(['workspace', 'update-stale']);
+	}
 
 	async snapshot(): Promise<void> {
 		await this.exec(['util', 'snapshot']);

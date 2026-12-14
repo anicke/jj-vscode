@@ -8,7 +8,7 @@
 import * as path from 'path';
 import { l10n, QuickPickItem, Range, Selection, TextDocument, TextEditor, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import { shortId } from './format';
-import { baseRev, isParentsTree, JjCommit, ref } from './jj';
+import { baseRev, changePaths, isParentsTree, JjCommit, ref } from './jj';
 import { computeLineChanges, LineChange } from './lineDiff';
 import { Model } from './model';
 import { Repository } from './repository';
@@ -73,7 +73,7 @@ export class PartialChanges {
 			return {
 				label: `${statusLetter(c)}  ${path.basename(c.path)}`,
 				description: dir === '.' ? undefined : dir,
-				paths: c.source !== c.path ? [c.source, c.path] : [c.path],
+				paths: changePaths(c),
 			};
 		}), { canPickMany: true, placeHolder: l10n.t('Files to move into a new change before {0}: {1}', shortId(commit.changeId), changeTitle(commit)) });
 		if (!picks?.length) {
