@@ -85,6 +85,7 @@ The icon is drawn by `images/icon.py`.
 | `src/staging.ts` | apply/intersect line changes | vendored subset of `staging.ts` |
 | `src/fileSystemProvider.ts`, `src/uri.ts` | read-only `jj:` file system for diffs | adapted from `fileSystemProvider.ts`, `uri.ts` |
 | `src/decorationProvider.ts` | Explorer decorations | approach of `decorationProvider.ts` |
+| `src/bookmarks.ts` | bookmark workflow: advance, push targets, the bookmarks list | new |
 | `src/blame.ts` | current-line blame (`jj file annotate`) and its hover | new |
 | `src/askpass.ts`, `src/askpass-main.ts`, `src/ipc/*` | git/ssh credential prompts | adapted from `askpass*.ts`, `ipc/*` |
 | `src/decorators.ts`, `src/util.ts` | helpers | vendored (`util.ts` is a subset) |

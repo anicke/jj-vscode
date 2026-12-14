@@ -139,9 +139,10 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, shortId(commit.changeId).slice(commit.changeIdPrefix.length)));
 	div.append(id);
 	for (const b of commit.bookmarks) {
-		div.append(el('span', { class: 'pill' }, b));
+		// `name??`: conflicted (jj's marker), shown as a warning.
+		div.append(el('span', { class: b.endsWith('??') ? 'pill warn' : 'pill' }, b));
 	}
-	for (const b of commit.remoteBookmarks.filter(r => !commit.bookmarks.some(l => l.replace(/\*$/, '') === r.slice(0, r.lastIndexOf('@'))))) {
+	for (const b of commit.remoteBookmarks.filter(r => !commit.bookmarks.some(l => l.replace(/(\*|\?\?)$/, '') === r.slice(0, r.lastIndexOf('@'))))) {
 		div.append(el('span', { class: 'pill remote' }, b));
 	}
 	if (commit.conflict) {

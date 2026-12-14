@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Bookmarks**: **Alt+J M** advances the bookmark behind your work to it (`jj commit` leaves it
+  behind); **Alt+J K** lists every bookmark with its state against the remote, untracked remote
+  bookmarks too, with actions (new change on it, edit, changes since trunk, move, push, rename,
+  delete, track / untrack, resolve a conflict). Rename is in the graph's menu; conflicted
+  bookmarks show as `main??`.
+- **Push** of a change without a bookmark asks whether to move the bookmark behind it, name
+  one, or generate `push-<id>`; a push with nothing to push offers to advance a bookmark left
+  behind. After a push, **Create Pull Request** opens the link the git host sent (GitHub,
+  GitLab, Bitbucket).
 - **Line blame**: the cursor's line ends with who last changed it, when, and in which change
   (`jj file annotate`). Hover it for the full description and links: open this file's diff in
   that change at that line (blame works there too, to walk back through history), all files

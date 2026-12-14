@@ -172,6 +172,24 @@ export interface JjAnnotation {
 	originalLine: number;
 }
 
+/** A local bookmark, or a remote one (`remote` set), from `jj bookmark list --all-remotes`. */
+export interface JjBookmark {
+	name: string;
+	remote: string | undefined;
+	/** False for a local bookmark deleted locally but still on a tracked remote. */
+	present: boolean;
+	conflict: boolean;
+	/** Remote bookmarks: tracked by the local one. */
+	tracked: boolean;
+	/** Local bookmarks: the same as on all tracked remotes. */
+	synced: boolean;
+	/** Remote bookmarks: commits the local bookmark has that the remote lacks (to push), and the reverse. */
+	localAhead: number;
+	localBehind: number;
+	/** Commit ids it points at: one, several when conflicted, none when deleted. */
+	targets: string[];
+}
+
 /** A jj workspace of the repository (`jj workspace list`). */
 export interface JjWorkspace {
 	name: string;
@@ -222,7 +240,7 @@ const COMMIT_TEMPLATE = record([
 	'json(self.current_working_copy())',
 	'json(self.divergent())',
 	'json(self.root())',
-	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.synced(), "", "*"))))',
+	'json(self.local_bookmarks().map(|b| stringify(b.name() ++ if(b.conflict(), "??", if(b.synced(), "", "*")))))',
 	REMOTE_BOOKMARKS,
 	'json(stringify(format_gerrit_change_id_trailer(self)))',
 	CHANGE_ID_TRAILERS,
@@ -246,6 +264,19 @@ const DIFF_FILES_TEMPLATE = record([
 	'json(self.path().display())',
 	'json(self.source().path().display())',
 	'json(self.target().conflict())',
+]);
+
+const BOOKMARK_TEMPLATE = record([
+	'json(name)',
+	'json(remote)',
+	'json(present)',
+	'json(conflict)',
+	'json(tracked)',
+	'json(synced)',
+	// On a tracked remote bookmark, "ahead" counts its commits the local bookmark lacks.
+	'if(remote && tracked, json(tracking_behind_count.lower()), "0")',
+	'if(remote && tracked, json(tracking_ahead_count.lower()), "0")',
+	'json(added_targets.map(|c| c.commit_id()))',
 ]);
 
 const WORKSPACE_TEMPLATE = record([
@@ -326,6 +357,16 @@ export function parseOperations(stdout: string): JjOperation[] {
  * Quote a repo-relative path as a fileset that matches exactly that file, so paths containing
  * spaces, globs or fileset operators are never misinterpreted.
  */
+/** A bookmark name as an exact string pattern, so `*`, `?` and `glob:` in names are literal. */
+export function exactPattern(name: string): string {
+	return `exact:${JSON.stringify(name)}`;
+}
+
+/** `name@remote` as a revset symbol, quoted so any name works. */
+export function remoteBookmarkSymbol(name: string, remote: string): string {
+	return `${JSON.stringify(name)}@${JSON.stringify(remote)}`;
+}
+
 export function fileset(relPath: string): string {
 	const posix = relPath.split(path.sep).join('/');
 	return `root-file:"${posix.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -358,14 +399,24 @@ export interface PushPlan {
 	changes: string[];
 	/** Other informational lines jj printed (e.g. "Creating bookmark push-xyz …"). */
 	notes: string[];
+	/**
+	 * Links the git host sent back (`remote:` lines), e.g. GitHub's "Create a pull request …
+	 * by visiting: <url>" or GitLab's merge request link.
+	 */
+	links: string[];
 }
 
 /** Parse the stderr of `jj git push [--dry-run]`. */
 export function parsePushOutput(stderr: string): PushPlan {
 	const changes: string[] = [];
 	const notes: string[] = [];
+	const links: string[] = [];
 	let inChanges = false;
 	for (const line of stderr.split('\n')) {
+		const link = /^remote:.*?(https?:\/\/\S+)/.exec(line)?.[1];
+		if (link && !links.includes(link)) {
+			links.push(link);
+		}
 		if (/^Changes to push to /.test(line)) {
 			inChanges = true;
 		} else if (inChanges && /^\s+\S/.test(line)) {
@@ -375,7 +426,12 @@ export function parsePushOutput(stderr: string): PushPlan {
 			notes.push(line.trim());
 		}
 	}
-	return { changes, notes };
+	return { changes, notes, links };
+}
+
+/** Whether a link from a push is one for opening a pull / merge request. */
+export function isPullRequestLink(url: string): boolean {
+	return /\/pull\/new\/|\/merge_requests\/new|\/pull-requests\/new|\/compare\//.test(url);
 }
 
 export interface GerritConfig {
@@ -924,6 +980,44 @@ export class JjRepository {
 		await this.exec(['squash', '--from', rev(from), '--into', rev(into), ...(message === undefined ? ['--use-destination-message'] : ['-m', message])]);
 	}
 
+	/** Local and remote bookmarks (without the internal `@git` ones). */
+	async getBookmarks(): Promise<JjBookmark[]> {
+		const out = await this.exec(['bookmark', 'list', '--all-remotes', '-T', BOOKMARK_TEMPLATE], { ignoreWorkingCopy: true });
+		return lines(out).map(l => {
+			const [name, remote, present, conflict, tracked, synced, localAhead, localBehind, targets] = l.split('\t').map(v => JSON.parse(v));
+			return { name, remote: remote ?? undefined, present, conflict, tracked, synced, localAhead, localBehind, targets };
+		}).filter(b => b.remote !== 'git');
+	}
+
+	/**
+	 * The local bookmarks `jj bookmark advance --to <to>` would move: those on the nearest
+	 * bookmarked ancestors of `to` (not on `to` itself), if those are mutable. A bookmark like
+	 * `main` on trunk is immutable, so working on top of it never moves it.
+	 */
+	async bookmarksToAdvance(to: string): Promise<string[]> {
+		const out = await this.exec(['log', '--no-graph', '-r', `(heads(::${rev(to)} & bookmarks()) & mutable()) ~ ${rev(to)}`,
+			'-T', 'self.local_bookmarks().map(|b| json(b.name()) ++ "\\n").join("")'], { ignoreWorkingCopy: true });
+		return lines(out).map(l => JSON.parse(l));
+	}
+
+	/** Move bookmarks forward to `to` (never backwards: jj refuses). */
+	async moveBookmarks(names: string[], to: string): Promise<void> {
+		await this.exec(['bookmark', 'move', '--to', rev(to), '--', ...names.map(exactPattern)]);
+	}
+
+	async renameBookmark(from: string, to: string): Promise<void> {
+		await this.exec(['bookmark', 'rename', '--', from, to]);
+	}
+
+	/** `jj bookmark track name@remote`: a local bookmark follows the remote one (created if needed). */
+	async trackBookmark(name: string, remote: string): Promise<void> {
+		await this.exec(['bookmark', 'track', '--', remoteBookmarkSymbol(name, remote)]);
+	}
+
+	async untrackBookmark(name: string, remote: string): Promise<void> {
+		await this.exec(['bookmark', 'untrack', '--', remoteBookmarkSymbol(name, remote)]);
+	}
+
 	async listBookmarks(): Promise<string[]> {
 		const out = await this.exec(['bookmark', 'list', '-T', 'if(!remote, json(name) ++ "\\n")'], { ignoreWorkingCopy: true });
 		return lines(out).map(l => JSON.parse(l));
@@ -948,7 +1042,7 @@ export class JjRepository {
 	}
 
 	async deleteBookmarks(names: string[]): Promise<void> {
-		await this.exec(['bookmark', 'delete', '--', ...names]);
+		await this.exec(['bookmark', 'delete', '--', ...names.map(exactPattern)]);
 	}
 
 	/** Commands that talk to git remotes: run with the askpass environment; jj reports on stderr. */

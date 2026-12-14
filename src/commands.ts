@@ -8,13 +8,14 @@
 import * as path from 'path';
 import { commands, Disposable, env, l10n, LogOutputChannel, Memento, ProgressLocation, QuickPickItem, QuickPickItemKind, SourceControl, Uri, window, workspace } from 'vscode';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
+import { BookmarkFlow } from './bookmarks';
 import { mergeCli } from './codeCli';
 import { DescriptionEditor } from './descriptionEditor';
 import { firstLine, shortId } from './format';
 import { GerritFlow } from './gerritFlow';
 import type { RebaseOp } from './graph/rebase';
 import { GraphView } from './graphView';
-import { baseRev, BookmarkBackwardsError, changePaths, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { baseRev, changePaths, isPullRequestLink, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { LineChange } from './lineDiff';
 import { Model, pickRepository, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
@@ -52,6 +53,7 @@ export class CommandCenter implements Disposable {
 	private readonly ui: Ui;
 	private readonly gerrit: GerritFlow;
 	private readonly partial: PartialChanges;
+	private readonly bookmarks: BookmarkFlow;
 	private disposables: Disposable[];
 
 	constructor(
@@ -67,6 +69,10 @@ export class CommandCenter implements Disposable {
 		this.ui = new Ui(logger);
 		this.gerrit = new GerritFlow(this.ui, workspaceState, descriptionEditor);
 		this.partial = new PartialChanges(model, this.ui);
+		this.bookmarks = new BookmarkFlow(this.ui, {
+			push: (repository, target) => this.push(repository, target),
+			showBranchDiff: (repository, base, head) => this.showBranchDiff(repository, base, head),
+		});
 		this.disposables = Commands.map(({ commandId, method, options }) =>
 			commands.registerCommand(commandId, async (...args: any[]) => {
 				// Context menus in the graph webview pass their `data-vscode-context` object.
@@ -211,17 +217,31 @@ export class CommandCenter implements Disposable {
 			return;
 		}
 		const base = await this.pickDiffBase(repository);
-		if (!base) {
+		if (base) {
+			this.lastDiffBase.set(repository.root, base);
+			await this.showBranchDiff(repository, base, undefined);
+		}
+	}
+
+	/**
+	 * Everything `head` changed since it forked off `base` (`fork_point(base | head)`), in one
+	 * multi-file diff. `head` undefined: @, with the files on disk (editable) as the right side.
+	 */
+	private async showBranchDiff(repository: Repository, base: string, head: JjCommit | undefined): Promise<void> {
+		const headRev = head?.commitId ?? repository.workingCopy?.commitId;
+		if (!headRev) {
 			return;
 		}
-		const [forkPoint, ...more] = await repository.jj.getCommits(`fork_point((${base}) | @)`);
+		const [forkPoint, ...more] = await repository.jj.getCommits(`fork_point((${base}) | ${headRev})`);
 		if (!forkPoint || more.length > 0) {
-			window.showErrorMessage(l10n.t('jj: {0} and @ have no single common ancestor.', base));
+			window.showErrorMessage(l10n.t('jj: {0} and {1} have no single common ancestor.', base, head ? shortId(head.changeId) : '@'));
 			return;
 		}
-		this.lastDiffBase.set(repository.root, base);
-		const changes = await repository.jj.getChangesBetween(forkPoint.commitId, wc.commitId);
-		await openChanges(repository, l10n.t('Since {0} ({1})', base, shortId(forkPoint.changeId)), changes, forkPoint.commitId, undefined);
+		const changes = await repository.jj.getChangesBetween(forkPoint.commitId, headRev);
+		const title = head
+			? l10n.t('{0} since {1} ({2})', shortId(head.changeId), base, shortId(forkPoint.changeId))
+			: l10n.t('Since {0} ({1})', base, shortId(forkPoint.changeId));
+		await openChanges(repository, title, changes, forkPoint.commitId, head?.commitId);
 	}
 
 	private async pickDiffBase(repository: Repository): Promise<string | undefined> {
@@ -690,20 +710,26 @@ export class CommandCenter implements Disposable {
 			prompt: l10n.t('New bookmark name'),
 			validateInput: v => !v.trim() ? l10n.t('Enter a name') : existing.includes(v.trim()) ? l10n.t('Bookmark exists; pick it from the list to move it') : undefined,
 		});
-		if (!name) {
-			return;
+		if (name?.trim()) {
+			await this.bookmarks.setBookmarkTo(repository, name.trim(), commit);
 		}
-		try {
-			await this.ui.mutate(repository, l10n.t('Setting bookmark…'), jj => jj.setBookmark(name.trim(), ref(commit)));
-		} catch (err) {
-			if (!(err instanceof BookmarkBackwardsError)) {
-				throw err;
-			}
-			if (await this.ui.confirm(l10n.t('Move bookmark "{0}" backwards or sideways to {1}?', name, shortId(commit.changeId)), l10n.t('Move Bookmark'),
-				l10n.t('{0} is not a descendant of where the bookmark is now. Pushing it will need a force push.', shortId(commit.changeId)))) {
-				await this.ui.mutate(repository, l10n.t('Setting bookmark…'), jj => jj.setBookmark(name.trim(), ref(commit), true));
-			}
-		}
+	}
+
+	@command('jj.change.renameBookmark')
+	async renameBookmark(node: ChangeNode): Promise<void> {
+		await this.bookmarks.rename(node.repository, node.commit.bookmarks);
+	}
+
+	/** Alt+J M: move the nearest bookmarks behind your work up to it. */
+	@command('jj.bookmark.advance', { repository: true })
+	async advanceBookmarks(repository: Repository): Promise<void> {
+		await this.bookmarks.advance(repository);
+	}
+
+	/** Alt+J K: every bookmark, its state against the remote, and what you can do with it. */
+	@command('jj.bookmarks', { repository: true })
+	async listBookmarks(repository: Repository): Promise<void> {
+		await this.bookmarks.list(repository);
 	}
 
 	@command('jj.change.deleteBookmark')
@@ -738,6 +764,11 @@ export class CommandCenter implements Disposable {
 	@command('jj.change.push')
 	async pushChange(node: ChangeNode): Promise<void> {
 		const commits = node.selection.map(n => n.commit);
+		if (commits.length === 1 && commits[0].bookmarks.length === 0) {
+			// One change without a bookmark: move the one behind it, name one, or push-<id>.
+			const target = await this.bookmarks.pushTargetFor(node.repository, commits[0]);
+			return target && this.push(node.repository, target);
+		}
 		// Push existing bookmarks as they are; give bookmark-less changes a push-<id> bookmark.
 		const bookmarks = commits.flatMap(c => c.bookmarks);
 		const changes = commits.filter(c => c.bookmarks.length === 0).map(ref);
@@ -749,8 +780,14 @@ export class CommandCenter implements Disposable {
 		await workspace.saveAll(false);
 		const plan = await this.ui.withProgress(l10n.t('Checking what to push…'), () => repository.jj.gitPush(target, true));
 		if (plan.changes.length === 0) {
-			window.showInformationMessage(plan.notes.join('\n') || l10n.t('Nothing to push.'));
-			return;
+			const nothing = plan.notes.join('\n') || l10n.t('Nothing to push.');
+			if (target.bookmarks || target.changes) {
+				window.showInformationMessage(nothing);
+				return;
+			}
+			// A plain push with nothing to push: often a bookmark left behind by `jj commit`.
+			const advanced = await this.bookmarks.offerAdvanceAndPush(repository, nothing);
+			return advanced && this.push(repository, advanced);
 		}
 		const force = plan.changes.some(c => /move sideways|move backward/.test(c));
 		const proceed = await this.ui.confirm(
@@ -761,7 +798,17 @@ export class CommandCenter implements Disposable {
 			return;
 		}
 		const result = await this.ui.withProgress(l10n.t('Pushing…'), () => repository.run(jj => jj.gitPush(target, false)));
-		window.setStatusBarMessage(`$(cloud-upload) ${l10n.t('Pushed: {0}', result.changes.join(' · ') || l10n.t('done'))}`, 6000);
+		const summary = l10n.t('Pushed: {0}', result.changes.join(' · ') || l10n.t('done'));
+		// The git host's link for opening a pull / merge request for the pushed bookmark.
+		const prLink = result.links.find(isPullRequestLink);
+		if (prLink) {
+			const create = l10n.t('Create Pull Request');
+			if (await window.showInformationMessage(summary, create) === create) {
+				await env.openExternal(Uri.parse(prLink));
+			}
+		} else {
+			window.setStatusBarMessage(`$(cloud-upload) ${summary}`, 6000);
+		}
 	}
 
 	// --- Gerrit (gerritFlow.ts) -----------------------------------------------------------------

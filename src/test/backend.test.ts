@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 import { firstLine, relativeTime } from '../format';
@@ -408,7 +408,80 @@ test('parsePushOutput', () => {
 	].join('\n'));
 	assert.deepEqual(plan.changes, ['bookmark: push-zyqtrrununyk [add to 82cfae024df5]', 'bookmark: main [move forward from 00ffcb0e3cd7 to cbc2366b585d]']);
 	assert.deepEqual(plan.notes, ['Creating bookmark push-zyqtrrununyk for revision zyqtrrununyk']);
-	assert.deepEqual(parsePushOutput('Nothing changed.\n'), { changes: [], notes: ['Nothing changed.'] });
+	assert.deepEqual(parsePushOutput('Nothing changed.\n'), { changes: [], notes: ['Nothing changed.'], links: [] });
+
+	// What git hosts send back after a push (jj passes `remote:` lines through, padded).
+	const github = parsePushOutput([
+		'Changes to push to origin:',
+		'  bookmark: feature [add to 06b476415e39]',
+		'remote: ',
+		'remote: Create a pull request for \'feature\' on GitHub by visiting:        ',
+		'remote:      https://github.com/o/r/pull/new/feature        ',
+	].join('\n'));
+	assert.deepEqual(github.links, ['https://github.com/o/r/pull/new/feature']);
+	assert.ok(isPullRequestLink(github.links[0]));
+	const gitlab = parsePushOutput('remote: To create a merge request for feature, visit:\nremote:   https://gitlab.com/o/r/-/merge_requests/new?merge_request%5Bsource_branch%5D=feature\n');
+	assert.ok(isPullRequestLink(gitlab.links[0]));
+	assert.ok(!isPullRequestLink('https://github.com/o/r/pull/12'), 'an existing pull request is no "create" link');
+});
+
+test('bookmarks: advance moves the nearest mutable bookmarks up, never trunk\'s', async () => {
+	const { root, repo, jj } = await makeRepo();
+	const { A, B, C } = await stack(root, repo);
+	await repo.setBookmark('main', ref(A));
+	await jj.exec(root, ['config', 'set', '--repo', 'revset-aliases."immutable_heads()"', 'main']);
+	assert.deepEqual(await repo.bookmarksToAdvance(C.commitId), [], 'main is immutable: working on top never moves it');
+
+	await repo.setBookmark('feature', ref(B));
+	await repo.setBookmark('feature-2', ref(B));
+	assert.deepEqual((await repo.bookmarksToAdvance(C.commitId)).sort(), ['feature', 'feature-2']);
+	await repo.moveBookmarks(['feature'], ref(C));
+	const [c] = await repo.getCommits(ref(C));
+	assert.deepEqual(c.bookmarks, ['feature']);
+	assert.deepEqual(await repo.bookmarksToAdvance(C.commitId), [], 'a bookmark on the target itself is not behind');
+
+	await repo.renameBookmark('feature', 'feat*ure');
+	await repo.deleteBookmarks(['feat*ure']); // a literal name, not a glob
+	assert.deepEqual((await repo.getBookmarks()).map(b => b.name).sort(), ['feature-2', 'main']);
+});
+
+test('bookmarks: list with remote state, track and untrack, conflicts show as name??', async () => {
+	const { root, repo, jj } = await makeRepo();
+	const remote = fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-remote-'));
+	execFileSync('git', ['init', '--quiet', '--bare', remote]);
+	await jj.exec(root, ['git', 'remote', 'add', 'origin', remote]);
+	const { A, B, C } = await stack(root, repo);
+	await repo.setBookmark('feature', ref(B));
+	await repo.setBookmark('other', ref(A));
+	await repo.gitPush({ bookmarks: ['feature', 'other'] }, false);
+	await repo.setBookmark('feature', ref(C));
+
+	let all = await repo.getBookmarks();
+	const local = all.find(b => b.name === 'feature' && !b.remote)!;
+	const origin = all.find(b => b.name === 'feature' && b.remote === 'origin')!;
+	assert.deepEqual([local.synced, local.targets], [false, [C.commitId]]);
+	assert.deepEqual([origin.tracked, origin.localAhead, origin.localBehind], [true, 1, 0]);
+	assert.ok(!all.some(b => b.remote === 'git'), 'no internal @git bookmarks');
+
+	await repo.untrackBookmark('other', 'origin');
+	all = await repo.getBookmarks();
+	assert.equal(all.find(b => b.name === 'other' && b.remote === 'origin')!.tracked, false);
+	await repo.trackBookmark('other', 'origin');
+	all = await repo.getBookmarks();
+	assert.equal(all.find(b => b.name === 'other' && b.remote === 'origin')!.tracked, true);
+
+	// A conflicted bookmark: two concurrent operations move it to unrelated changes (one an
+	// ancestor of the other would resolve by itself).
+	await jj.exec(root, ['new', '--no-edit', '-m', 'side', '-r', A.commitId]);
+	const [side] = await repo.getCommits('description(exact:"side\n")');
+	const [op] = await repo.getOperations(1);
+	await repo.setBookmark('other', ref(B));
+	await jj.exec(root, ['--at-op', op.id, 'bookmark', 'set', 'other', '-r', side.commitId]);
+	const conflicted = (await repo.getBookmarks()).find(b => b.name === 'other' && !b.remote)!;
+	assert.equal(conflicted.conflict, true);
+	assert.equal(conflicted.targets.length, 2);
+	const [b] = await repo.getCommits(ref(B));
+	assert.deepEqual(b.bookmarkLabels, ['other??']);
 });
 
 test('bookmarks: set, refuse backwards unless allowed, delete', async () => {

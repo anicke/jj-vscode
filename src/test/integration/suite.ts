@@ -566,6 +566,53 @@ test('workspaces: the status bar shows this window\'s workspace once there are s
 	await waitFor('item gone', () => !item());
 });
 
+test('bookmarks: Alt+J M advances; Alt+J K renames; pushing a bookmark-less change offers to move the one behind', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'bm.txt');
+	await jj.new();
+	fs.writeFileSync(file, '1\n');
+	await jj.commit('bm one');
+	const [one] = await jj.getCommits('@-');
+	await jj.setBookmark('bm-feature', one.commitId);
+	fs.writeFileSync(file, '2\n');
+	await jj.commit('bm two'); // @ is now empty: the work is @-
+	await repository.refresh();
+
+	await commands.executeCommand('jj.bookmark.advance');
+	let [two] = await jj.getCommits('@-');
+	assert.deepEqual(two.bookmarks, ['bm-feature'], 'advanced to @-, not the empty @');
+
+	const originalPick = window.showQuickPick;
+	const originalInput = window.showInputBox;
+	const originalWarning = window.showWarningMessage;
+	const picks: string[] = [];
+	(window as { showQuickPick: unknown }).showQuickPick = async (items: readonly vscode.QuickPickItem[]) => {
+		const want = picks.shift()!;
+		return items.find(i => i.label.includes(want));
+	};
+	(window as { showInputBox: unknown }).showInputBox = async () => 'bm-renamed';
+	(window as { showWarningMessage: unknown }).showWarningMessage = async () => undefined; // decline the push itself
+	try {
+		picks.push('bm-feature', 'Rename');
+		await commands.executeCommand('jj.bookmarks');
+		[two] = await jj.getCommits('@-');
+		assert.deepEqual(two.bookmarks, ['bm-renamed']);
+
+		fs.writeFileSync(file, '3\n');
+		await jj.describe('@', 'bm three');
+		await repository.refresh();
+		picks.push('Move');
+		await commands.executeCommand('jj.change.push', new ChangeNode(repository, repository.workingCopy!));
+		const [three] = await jj.getCommits('@');
+		assert.deepEqual(three.bookmarks, ['bm-renamed'], 'the bookmark behind moved up instead of a push-<id> one');
+	} finally {
+		(window as { showQuickPick: unknown }).showQuickPick = originalPick;
+		(window as { showInputBox: unknown }).showInputBox = originalInput;
+		(window as { showWarningMessage: unknown }).showWarningMessage = originalWarning;
+	}
+});
+
 test('nested repositories: found by the folder scan and from opened files; the outer one never lists their files', async ({ model }) => {
 	const outer = model.repositories[0];
 	const init = (dir: string, ...flags: string[]) => {

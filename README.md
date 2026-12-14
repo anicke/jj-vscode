@@ -124,9 +124,23 @@ the usual jj way.
   it never prompts for credentials and pauses after a failure until a manual fetch works.
 - Fetches aren't user actions as far as **Undo** is concerned: Undo skips them, and undoing an
   earlier action keeps what you fetched since.
-- Bookmarks: set (create or move) and delete from the graph. Bookmarks that differ from the
-  remote show as `main*`.
-- *Push* on a change without a bookmark creates a `push-<change id>` bookmark for it.
+- After a push, if the git host offers a link to open a pull or merge request (GitHub,
+  GitLab, Bitbucket), **Create Pull Request** opens it.
+
+## Bookmarks
+
+- **Alt+J M** advances your bookmark: the nearest bookmarks behind your work move up to it
+  (@, or @- right after `jj commit` while @ is still empty). Bookmarks on immutable changes,
+  like `main` on trunk, never move this way.
+- **Alt+J K** lists every bookmark with its state against the remote (*2 to push*, *1 new on
+  origin*, *local only*, conflicted) and the remote bookmarks you don't track yet. Pick one to
+  start a new change on it, edit it, see its changes since `trunk()`, move it to your work,
+  push, rename, delete, or track / untrack it on a remote.
+- In the graph: set (create or move), rename and delete. Bookmarks that differ from the remote
+  show as `main*`, conflicted ones as `main??` (resolve them from Alt+J K).
+- *Push* on a change without a bookmark asks: move the bookmark behind it up to it, name a new
+  one, or let jj generate `push-<change id>`. A plain *Push* with nothing to push offers to
+  advance a bookmark that was left behind, and push that.
 - When git needs a password or ssh a key passphrase, VS Code asks for it. Credential helpers
   and ssh-agent work as usual.
 
@@ -166,6 +180,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J U** / **R** | undo / redo |
 | **Alt+J F** / **P** | fetch / push (or upload to Gerrit) |
 | **Alt+J G** / **O** | go to the jj Changes / jj Operations view |
+| **Alt+J M** | advance bookmarks to your work |
+| **Alt+J K** | bookmarks: list, state, and actions |
 | **Alt+J W** | open another jj workspace of this repository |
 | **Alt+J A** | turn line blame on or off |
 

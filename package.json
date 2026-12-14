@@ -264,6 +264,23 @@
 				"category": "jj"
 			},
 			{
+				"command": "jj.change.renameBookmark",
+				"title": "Rename Bookmark…",
+				"category": "jj"
+			},
+			{
+				"command": "jj.bookmarks",
+				"title": "Bookmarks…",
+				"category": "jj",
+				"icon": "$(bookmark)"
+			},
+			{
+				"command": "jj.bookmark.advance",
+				"title": "Advance Bookmarks to Your Work",
+				"category": "jj",
+				"icon": "$(arrow-up)"
+			},
+			{
 				"command": "jj.change.push",
 				"title": "Push",
 				"category": "jj",
@@ -655,6 +672,18 @@
 				{
 					"command": "jj.blame.toggle",
 					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.change.renameBookmark",
+					"when": "false"
+				},
+				{
+					"command": "jj.bookmarks",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.bookmark.advance",
+					"when": "jj.hasRepository"
 				}
 			],
 			"scm/title": [
@@ -716,6 +745,16 @@
 				{
 					"command": "jj.workspace.forget",
 					"group": "3_workspace@3",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.bookmarks",
+					"group": "2_remote@4",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.bookmark.advance",
+					"group": "2_remote@5",
 					"when": "scmProvider == jj"
 				}
 			],
@@ -927,6 +966,11 @@
 					"when": "view == jj.changes && viewItem =~ /\\bbookmarked\\b/"
 				},
 				{
+					"command": "jj.change.renameBookmark",
+					"group": "4_bookmark@3",
+					"when": "view == jj.changes && viewItem =~ /\\bbookmarked\\b/"
+				},
+				{
 					"command": "jj.change.push",
 					"group": "4_bookmark@3",
 					"when": "view == jj.changes && viewItem =~ /^change mutable/ && !jj.gerritMode"
@@ -1048,6 +1092,11 @@
 				{
 					"command": "jj.change.deleteBookmark",
 					"group": "4_bookmark@2",
+					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && bookmarked"
+				},
+				{
+					"command": "jj.change.renameBookmark",
+					"group": "4_bookmark@3",
 					"when": "webviewId == 'jj.graph' && webviewSection == 'change' && bookmarked"
 				},
 				{
@@ -1217,6 +1266,16 @@
 			{
 				"command": "jj.blame.toggle",
 				"key": "alt+j a",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.bookmark.advance",
+				"key": "alt+j m",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.bookmarks",
+				"key": "alt+j k",
 				"when": "jj.hasRepository"
 			}
 		],
