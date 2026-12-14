@@ -19,6 +19,8 @@ jobs:
   test:
     name: ${{ matrix.os }} · jj ${{ matrix.jj }}
     runs-on: ${{ matrix.os }}
+    # A green run takes ~2 minutes; a hung VS Code under Xvfb once held a runner for 46.
+    timeout-minutes: 15
     defaults:
       run:
         shell: bash
@@ -86,6 +88,7 @@ jobs:
 
       - name: Integration tests (VS Code under Xvfb)
         if: runner.os == 'Linux'
+        timeout-minutes: 8
         run: |
           command -v xvfb-run >/dev/null || (sudo apt-get update && sudo apt-get install -y xvfb)
           xvfb-run -a npm run test:integration
