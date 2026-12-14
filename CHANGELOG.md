@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0
 
 - **Bookmarks**: **Alt+J M** advances the bookmark behind your work to it (`jj commit` leaves it
   behind); **Alt+J K** lists every bookmark with its state against the remote, untracked remote

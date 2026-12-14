@@ -182,12 +182,12 @@ test('workspaces: list with roots, add, forget', async () => {
 	const { root, repo } = await makeRepo();
 	const [only] = await repo.getWorkspaces();
 	assert.equal(only.name, 'default');
-	assert.equal(fs.realpathSync(only.root!), fs.realpathSync(root));
+	assert.equal(fs.realpathSync.native(only.root!), fs.realpathSync.native(root));
 	const other = `${root}-second`;
 	await repo.addWorkspace(other, 'second');
 	const all = await repo.getWorkspaces();
 	assert.deepEqual(all.map(w => w.name).sort(), ['default', 'second']);
-	assert.equal(fs.realpathSync(all.find(w => w.name === 'second')!.root!), fs.realpathSync(other));
+	assert.equal(fs.realpathSync.native(all.find(w => w.name === 'second')!.root!), fs.realpathSync.native(other));
 	await repo.forgetWorkspace('second');
 	assert.deepEqual((await repo.getWorkspaces()).map(w => w.name), ['default']);
 	assert.ok(fs.existsSync(other), 'forget leaves the files');
