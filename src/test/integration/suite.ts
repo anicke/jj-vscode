@@ -510,6 +510,8 @@ test('graph webview loads inside VS Code (CSP, script URI) and talks back', asyn
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);
 });
 
+const TEST_TIMEOUT_MS = 60_000;
+
 export async function run(): Promise<void> {
 	const extension = await waitFor('extension', () => extensions.getExtension<TestApi>('anicke.jj-vscode'));
 	const api = await extension.activate();
@@ -520,12 +522,23 @@ export async function run(): Promise<void> {
 
 	let failed = 0;
 	for (const [name, fn] of tests) {
+		// A command that never returns (a modal, jj waiting for input) would otherwise hang the
+		// run until CI kills it, with no hint of which test it was.
+		let timer: NodeJS.Timeout | undefined;
+		const hung = new Promise<'hung'>(resolve => { timer = setTimeout(() => resolve('hung'), TEST_TIMEOUT_MS); });
 		try {
-			await fn(api);
+			if (await Promise.race([fn(api), hung]) === 'hung') {
+				failed++;
+				// It is still running and would interfere with later tests: stop here.
+				console.error(`  ✖ ${name}\n    timed out after ${TEST_TIMEOUT_MS / 1000}s; skipping the remaining tests`);
+				break;
+			}
 			console.log(`  ✔ ${name}`);
 		} catch (err) {
 			failed++;
 			console.error(`  ✖ ${name}\n    ${(err as Error).stack ?? err}`);
+		} finally {
+			clearTimeout(timer);
 		}
 	}
 	console.log(`${tests.length - failed} passed, ${failed} failed`);

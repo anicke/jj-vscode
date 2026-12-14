@@ -4,7 +4,7 @@
 
 - The Source Control row no longer shows the last operation; the jj Operations view has it.
 - The Source Control title bar no longer has undo/redo buttons; use the jj Operations view's
-  buttons, Ctrl+Z / Ctrl+Shift+Z in the jj views, or Alt+J U / Alt+J R.
+  buttons, Ctrl+Z / Ctrl+Shift+Z in Source Control and the jj views, or Alt+J U / Alt+J R.
 
 ## 0.2.1
 

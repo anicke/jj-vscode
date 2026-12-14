@@ -182,8 +182,8 @@ export class ScmView implements Disposable {
 				tooltip: `@ ${workingCopy.changeId}\n${workingCopy.description || l10n.t('(no description set)')}`,
 				arguments: [this.sourceControl],
 			},
-			...[this.syncCommand()].filter((c): c is Command => !!c),
-		];
+			this.syncCommand(),
+		].filter((c): c is Command => !!c);
 	}
 
 	private syncCommand(): Command | undefined {

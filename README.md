@@ -19,7 +19,7 @@ The **Source Control** view shows the working-copy change (@) and its parent (@-
   *Working Copy* stays visible in an empty change, so you can always see which change @ is.
   Click a file for its diff; gutters show changes against @-.
 - The input box is @'s description: **Ctrl+Enter** runs `jj describe`
-  (or `jj commit`, see `jj.inputBox.acceptAction`). Title bar: **✓** commit, **+** new, undo, redo.
+  (or `jj commit`, see `jj.inputBox.acceptAction`). Title bar: **✓** commit, **+** new.
 - Per file: **↓** moves it into the parent (`jj squash`), **↑** moves it back, **discard**
   restores it (`jj restore`). On the *Working Copy* header, **↓** squashes everything into @-.
 - **Move selected lines to the parent**: select lines in the editor → right-click, or use the
@@ -76,7 +76,7 @@ Prefer a plain list? Set `"jj.changesView": "list"`.
 
 ## Undo
 
-Every action can be undone: **Undo** / **Redo** in the Source Control and jj Operations title bars, **Ctrl+Z** / **Ctrl+Shift+Z**
+Every action can be undone: **Undo** / **Redo** in the jj Operations title bar, **Ctrl+Z** / **Ctrl+Shift+Z**
 in the jj views, or **Alt+J U** / **Alt+J R** anywhere. Undo reverts your last *action* and
 keeps edits you made since (unlike `jj undo`, which would undo the latest working-copy
 snapshot).

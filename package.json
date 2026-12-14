@@ -614,7 +614,7 @@
 				},
 				{
 					"command": "jj.refresh",
-					"group": "navigation@5",
+					"group": "navigation@3",
 					"when": "scmProvider == jj"
 				},
 				{
