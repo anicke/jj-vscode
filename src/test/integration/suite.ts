@@ -510,6 +510,62 @@ test('graph webview loads inside VS Code (CSP, script URI) and talks back', asyn
 	await waitFor('webview script loaded', () => graphView.scriptLoaded, 20000);
 });
 
+test('line blame: the cursor line\'s change after it, a hover with links, and Open Changes walks back', async ({ model, blame }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const file = path.join(repository.root, 'blame.txt');
+	await jj.new();
+	fs.writeFileSync(file, 'one\ntwo\n');
+	await jj.commit('blame base');
+	fs.writeFileSync(file, 'one\nTWO\n');
+	await repository.refresh();
+
+	const editor = await window.showTextDocument(Uri.file(file));
+	editor.selections = [new Selection(0, 0, 0, 0)];
+	const first = await waitFor('blame of line 1', () => blame.current?.line === 0 && blame.current.commit.description === 'blame base\n' && blame.current, 10000);
+	const hovers = await commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', editor.document.uri, new vscode.Position(0, 3));
+	const text = hovers.flatMap(h => h.contents).map(c => typeof c === 'string' ? c : (c as vscode.MarkdownString).value).join('\n');
+	assert.match(text, /blame base/);
+	assert.match(text, /\$\(git-commit\)/);
+	assert.match(text, /jj\.blame\.openFileDiff/);
+
+	editor.selections = [new Selection(1, 0, 1, 0)];
+	await waitFor('blame of line 2: the working copy', () => blame.current?.line === 1 && blame.current.commit.commitId === repository.workingCopy?.commitId, 10000);
+
+	// Open Changes from line 1's hover: the file as that change made it, blamed in turn.
+	await blame.openFileDiff({ root: repository.root, commitId: first.commit.commitId, file, line: first.annotation.originalLine });
+	await waitFor('blame inside the jj: document', () => blame.current?.document.uri.scheme === 'jj' && blame.current.commit.commitId === first.commit.commitId, 10000);
+	await commands.executeCommand('workbench.action.closeAllEditors');
+});
+
+test('Alt+J B: show changes since a base, from the fork point to the files on disk', async () => {
+	const originalPick = window.showQuickPick;
+	(window as { showQuickPick: unknown }).showQuickPick = async (items: readonly vscode.QuickPickItem[]) => items.find(i => i.label === 'trunk()');
+	try {
+		await commands.executeCommand('jj.diffSince');
+	} finally {
+		(window as { showQuickPick: unknown }).showQuickPick = originalPick;
+	}
+	await waitFor('branch diff tab', () => window.tabGroups.all.flatMap(g => g.tabs).find(t => t.label.startsWith('Since trunk()')));
+	await commands.executeCommand('workbench.action.closeAllEditors');
+});
+
+test('workspaces: the status bar shows this window\'s workspace once there are several', async ({ model }) => {
+	const repository = model.repositories[0];
+	const item = () => model.scmView(repository).sourceControl.statusBarCommands?.find(c => c.command === 'jj.workspace.open');
+	assert.equal(item(), undefined, 'one workspace: no item');
+	const other = `${repository.root}-second`;
+	await repository.run(jj => jj.addWorkspace(other, 'second'));
+	try {
+		const shown = await waitFor('workspace item', () => item());
+		assert.match(shown.title, /default/);
+	} finally {
+		await repository.run(jj => jj.forgetWorkspace('second'));
+		fs.rmSync(other, { recursive: true, force: true });
+	}
+	await waitFor('item gone', () => !item());
+});
+
 test('nested repositories: found by the folder scan and from opened files; the outer one never lists their files', async ({ model }) => {
 	const outer = model.repositories[0];
 	const init = (dir: string, ...flags: string[]) => {

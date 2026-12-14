@@ -29,3 +29,20 @@ export function fromNow(iso: string, t: Format = plain, now = Date.now()): strin
 	const days = Math.round(hours / 24);
 	return days < 60 ? t('{0}d', days) : new Date(iso).toLocaleDateString();
 }
+
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+	['year', 365 * 24 * 3600], ['month', 30 * 24 * 3600], ['week', 7 * 24 * 3600],
+	['day', 24 * 3600], ['hour', 3600], ['minute', 60],
+];
+
+/** An ISO timestamp as words relative to now ("3 days ago", "yesterday"), in `locale`. */
+export function relativeTime(iso: string, locale?: string, now = Date.now()): string {
+	const seconds = (new Date(iso).getTime() - now) / 1000;
+	const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' });
+	for (const [unit, size] of RELATIVE_UNITS) {
+		if (Math.abs(seconds) >= size) {
+			return format.format(Math.round(seconds / size), unit);
+		}
+	}
+	return format.format(0, 'second');
+}

@@ -5,6 +5,7 @@
 import { ExtensionContext, l10n, window, workspace } from 'vscode';
 import { ChangesView } from './changesView';
 import { Askpass } from './askpass';
+import { BlameController } from './blame';
 import { userDataDirFrom } from './codeCli';
 import { CommandCenter } from './commands';
 import { DescriptionEditor } from './descriptionEditor';
@@ -22,6 +23,7 @@ export interface TestApi {
 	graphView: GraphView;
 	fileSystemProvider: JjFileSystemProvider;
 	userDataDir: string | undefined;
+	blame: BlameController;
 }
 
 export async function activate(context: ExtensionContext): Promise<TestApi | undefined> {
@@ -69,7 +71,9 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 		new JjDecorationProvider(model),
 		new OperationsView(model),
 	);
-	return { model, changesView, graphView, fileSystemProvider, userDataDir };
+	const blame = new BlameController(model);
+	context.subscriptions.push(blame);
+	return { model, changesView, graphView, fileSystemProvider, userDataDir, blame };
 }
 
 export function deactivate(): void { }

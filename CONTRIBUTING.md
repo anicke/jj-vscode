@@ -72,7 +72,7 @@ The icon is drawn by `images/icon.py`.
 |---|---|---|
 | `src/jj.ts` | jj CLI runner, JSON templates, command queue | role of `git.ts`, new code |
 | `src/repository.ts` | SourceControl, resource groups, quick diff, watchers | role of `repository.ts`, new code |
-| `src/model.ts` | repository discovery and lifecycle | shape of `model.ts`, new code |
+| `src/model.ts`, `src/discovery.ts` | repository discovery and lifecycle | shape of `model.ts`, new code |
 | `src/commands.ts` | all commands | `@command` pattern from `commands.ts` |
 | `src/undoStack.ts` | undo/redo rebuilt from the operation log | new |
 | `src/graph/layout.ts` | graph lanes and rebase preview (pure; shared with the webview) | new |
@@ -85,6 +85,7 @@ The icon is drawn by `images/icon.py`.
 | `src/staging.ts` | apply/intersect line changes | vendored subset of `staging.ts` |
 | `src/fileSystemProvider.ts`, `src/uri.ts` | read-only `jj:` file system for diffs | adapted from `fileSystemProvider.ts`, `uri.ts` |
 | `src/decorationProvider.ts` | Explorer decorations | approach of `decorationProvider.ts` |
+| `src/blame.ts` | current-line blame (`jj file annotate`) and its hover | new |
 | `src/askpass.ts`, `src/askpass-main.ts`, `src/ipc/*` | git/ssh credential prompts | adapted from `askpass*.ts`, `ipc/*` |
 | `src/decorators.ts`, `src/util.ts` | helpers | vendored (`util.ts` is a subset) |
 

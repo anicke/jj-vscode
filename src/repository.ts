@@ -14,7 +14,7 @@ import { Disposable, Event, EventEmitter, FileSystemWatcher, l10n, LogOutputChan
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { ChangeLog } from './changeLog';
-import { FetchOptions, GerritConfig, isStaleWorkingCopy, JjCommit, JjFileChange, JjOperation, JjRepository, resolveRevision, SyncStatus } from './jj';
+import { FetchOptions, GerritConfig, isStaleWorkingCopy, JjCommit, JjFileChange, JjOperation, JjRepository, JjWorkspace, resolveRevision, SyncStatus } from './jj';
 import { anyEvent, dispose, filterEvent } from './util';
 import { computeUndoState, UndoState } from './undoStack';
 
@@ -61,6 +61,16 @@ export class Repository implements Disposable {
 	get fetching(): boolean { return this._fetching; }
 
 	readonly autoFetcher: AutoFetcher;
+
+	private _workspaces: JjWorkspace[] = [];
+	/** The repository's jj workspaces (`jj workspace list`); usually just `default`. */
+	get workspaces(): readonly JjWorkspace[] { return this._workspaces; }
+
+	/** The workspace this window has open: the one whose root is this repository's root. */
+	get currentWorkspace(): JjWorkspace | undefined {
+		const here = realpath(this.root);
+		return this._workspaces.find(w => w.root && realpath(w.root) === here);
+	}
 
 	private _gerrit: GerritConfig = {};
 	get gerrit(): GerritConfig { return this._gerrit; }
@@ -225,6 +235,7 @@ export class Repository implements Disposable {
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
 			const gerrit = await this.jj.getGerritConfig().catch(() => ({}));
 			const sync = await this.jj.syncStatus().catch(() => ({ behind: 0, ahead: 0 }));
+			const workspaces = await this.jj.getWorkspaces().catch(() => []);
 
 			this._workingCopy = workingCopy;
 			this._parents = parents;
@@ -236,6 +247,7 @@ export class Repository implements Disposable {
 			this._log = new ChangeLog(log);
 			this._gerrit = gerrit;
 			this._sync = sync;
+			this._workspaces = workspaces;
 			this.lastOpHeads = opHeads;
 			this.staleOffered = false;
 			this._onDidChange.fire();
@@ -298,5 +310,13 @@ export class Repository implements Disposable {
 	dispose(): void {
 		this.disposed = true;
 		this.disposables = dispose(this.disposables);
+	}
+}
+
+function realpath(p: string): string {
+	try {
+		return fs.realpathSync.native(p);
+	} catch {
+		return path.resolve(p);
 	}
 }

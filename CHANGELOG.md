@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- **Line blame**: the cursor's line ends with who last changed it, when, and in which change
+  (`jj file annotate`). Hover it for the full description and links: open this file's diff in
+  that change at that line (blame works there too, to walk back through history), all files
+  of the change, copy its ID, edit it. **Alt+J A** / `jj.blame.currentLine` turn it off.
+- **Show Changes Since…** (**Alt+J B**): everything your branch changed since `trunk()`, a
+  bookmark or a revset, in one tab, like a pull request's diff (from the fork point to your
+  files on disk).
+- **Workspaces**: with several jj workspaces the status bar shows this window's; click it or
+  **Alt+J W** to open another in a new window. Add and forget workspaces from the Source Control
+  **…** menu; *jj: Update Stale Working Copy* is in the Command Palette.
 - The Source Control row no longer shows the last operation; the jj Operations view has it.
 - The Source Control title bar no longer has undo/redo buttons; use the jj Operations view's
   buttons, Ctrl+Z / Ctrl+Shift+Z in Source Control and the jj views, or Alt+J U / Alt+J R.

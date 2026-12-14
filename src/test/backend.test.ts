@@ -13,7 +13,7 @@ import * as http from 'node:http';
 import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
-import { firstLine } from '../format';
+import { firstLine, relativeTime } from '../format';
 import { findJjRoot, findNestedJjRoots } from '../discovery';
 
 const logger: Logger = { trace() { }, info() { }, warn() { }, error() { } };
@@ -137,6 +137,68 @@ test('findNestedJjRoots: subfolders holding .jj, by depth, skipping ignored, hid
 	assert.deepEqual(await findNestedJjRoots(top, 1, ['node_modules']), [a]);
 	assert.deepEqual(await findNestedJjRoots(top, 3, ['node_modules']), [a, aInner, deep]);
 	assert.equal(findJjRoot(path.join(aInner, 'src')), aInner);
+});
+
+test('getChangesBetween and fork_point: a branch diff leaves out what landed on the base meanwhile', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'base.txt', 'base\n');
+	await repo.commit('base');
+	const [base] = await repo.getCommits('@-');
+	write(root, 'mine.txt', 'mine\n');
+	await repo.commit('mine');
+	write(root, 'mine.txt', 'mine, edited\n'); // in @
+	const branchTip = await repo.getWorkingCopy();
+	await repo.new([base.commitId]);
+	write(root, 'landed.txt', 'landed\n');
+	await repo.commit('landed on main');
+	const [landed] = await repo.getCommits('@-');
+	await repo.edit(branchTip.changeId);
+
+	const [forkPoint] = await repo.getCommits(`fork_point(${landed.commitId} | @)`);
+	assert.equal(forkPoint.commitId, base.commitId);
+	const wc = await repo.getWorkingCopy();
+	const changes = await repo.getChangesBetween(forkPoint.commitId, wc.commitId);
+	assert.deepEqual(changes.map(c => [c.status, c.path]), [['added', 'mine.txt']]);
+	assert.deepEqual((await repo.getChangesBetween(landed.commitId, wc.commitId)).map(c => c.path).sort(), ['landed.txt', 'mine.txt'], 'a plain diff would show it reversed');
+});
+
+test('annotate: the commit that last changed each line, and the line number there', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', 'one\ntwo\n');
+	await repo.commit('first');
+	const [first] = await repo.getCommits('@-');
+	write(root, 'f.txt', 'zero\none\ntwo, edited\n');
+	await repo.describe('@', 'second');
+	const wc = await repo.getWorkingCopy();
+	assert.deepEqual(await repo.annotate(wc.commitId, 'f.txt'), [
+		{ commitId: wc.commitId, originalLine: 0 },
+		{ commitId: first.commitId, originalLine: 0 },
+		{ commitId: wc.commitId, originalLine: 2 },
+	]);
+	assert.equal(await repo.annotate(first.commitId, 'missing.txt'), undefined);
+});
+
+test('workspaces: list with roots, add, forget', async () => {
+	const { root, repo } = await makeRepo();
+	const [only] = await repo.getWorkspaces();
+	assert.equal(only.name, 'default');
+	assert.equal(fs.realpathSync(only.root!), fs.realpathSync(root));
+	const other = `${root}-second`;
+	await repo.addWorkspace(other, 'second');
+	const all = await repo.getWorkspaces();
+	assert.deepEqual(all.map(w => w.name).sort(), ['default', 'second']);
+	assert.equal(fs.realpathSync(all.find(w => w.name === 'second')!.root!), fs.realpathSync(other));
+	await repo.forgetWorkspace('second');
+	assert.deepEqual((await repo.getWorkspaces()).map(w => w.name), ['default']);
+	assert.ok(fs.existsSync(other), 'forget leaves the files');
+});
+
+test('relativeTime', () => {
+	const now = Date.parse('2026-12-14T12:00:00Z');
+	assert.equal(relativeTime('2026-12-11T12:00:00Z', 'en', now), '3 days ago');
+	assert.equal(relativeTime('2026-12-13T12:00:00Z', 'en', now), 'yesterday');
+	assert.equal(relativeTime('2026-12-14T11:59:50Z', 'en', now), 'now');
+	assert.equal(relativeTime('2025-12-14T12:00:00Z', 'en', now), 'last year');
 });
 
 test('firstLine skips leading blank lines', () => {

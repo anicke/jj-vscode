@@ -166,6 +166,23 @@ export function changePaths(change: Pick<JjFileChange, 'status' | 'path' | 'sour
 	return change.status === 'renamed' && change.source !== change.path ? [change.source, change.path] : [change.path];
 }
 
+/** A line of `jj file annotate`: the commit that last changed it, and its line number there (0-based). */
+export interface JjAnnotation {
+	commitId: string;
+	originalLine: number;
+}
+
+/** A jj workspace of the repository (`jj workspace list`). */
+export interface JjWorkspace {
+	name: string;
+	/** Its working-copy commit. */
+	changeId: string;
+	commitId: string;
+	description: string;
+	/** Where its files are, if jj recorded it. */
+	root: string | undefined;
+}
+
 export interface JjOperation {
 	id: string;
 	parents: string[];
@@ -222,6 +239,22 @@ const FILES_TEMPLATE = 'self.diff().files().map(|f| ' + record([
 ]) + ').join("")';
 
 const OPERATION_TEMPLATE = 'json(self) ++ "\\n"';
+
+/** `jj diff -T`: one changed file per line (TreeDiffEntry). */
+const DIFF_FILES_TEMPLATE = record([
+	'json(self.status())',
+	'json(self.path().display())',
+	'json(self.source().path().display())',
+	'json(self.target().conflict())',
+]);
+
+const WORKSPACE_TEMPLATE = record([
+	'json(name)',
+	'json(target.change_id())',
+	'json(target.commit_id())',
+	'json(target.description())',
+	'if(self.root(), json(self.root()), "null")',
+]);
 
 function lines(stdout: string): string[] {
 	return stdout.split('\n').filter(l => l.length > 0);
@@ -641,6 +674,55 @@ export class JjRepository {
 		const workingCopy = commits.find(c => c.currentWorkingCopy)!;
 		const byId = new Map(commits.map(c => [c.commitId, c]));
 		return { workingCopy, parents: workingCopy.parents.map(p => byId.get(p)).filter((c): c is JjCommit => !!c) };
+	}
+
+	/**
+	 * The files that differ between two revisions (`jj diff --from --to`), as if `to` were a
+	 * change on top of `from`.
+	 */
+	async getChangesBetween(from: string, to: string): Promise<JjFileChange[]> {
+		const out = await this.exec(['diff', '--from', rev(from), '--to', rev(to), '-T', DIFF_FILES_TEMPLATE], { ignoreWorkingCopy: true });
+		return lines(out).map(l => {
+			const [status, p, source, conflict] = l.split('\t').map(v => JSON.parse(v));
+			return { status, path: p, source, conflict };
+		});
+	}
+
+	/**
+	 * `jj file annotate` of `relPath` at `revision` (a commit id): per line, the commit that last
+	 * changed it. Undefined if the file isn't in `revision`. Read-only: no snapshot.
+	 */
+	async annotate(revision: string, relPath: string): Promise<JjAnnotation[] | undefined> {
+		try {
+			const out = await this.exec(['file', 'annotate', '-r', rev(revision), '-T', 'commit.commit_id() ++ "\\t" ++ original_line_number ++ "\\n"', '--', relPath], { ignoreWorkingCopy: true });
+			return lines(out).map(l => {
+				const [commitId, line] = l.split('\t');
+				return { commitId, originalLine: Number(line) - 1 };
+			});
+		} catch (err) {
+			if (err instanceof JjError && err.exitCode !== null) {
+				return undefined;
+			}
+			throw err;
+		}
+	}
+
+	async getWorkspaces(): Promise<JjWorkspace[]> {
+		const out = await this.exec(['workspace', 'list', '-T', WORKSPACE_TEMPLATE], { ignoreWorkingCopy: true });
+		return lines(out).map(l => {
+			const [name, changeId, commitId, description, root] = l.split('\t').map(v => JSON.parse(v));
+			return { name, changeId, commitId, description, root: root ?? undefined };
+		});
+	}
+
+	/** `jj workspace add`: a new workspace at `destination` (absolute), with a new change on @'s parents. */
+	async addWorkspace(destination: string, name: string): Promise<void> {
+		await this.exec(['workspace', 'add', '--name', name, '--', destination]);
+	}
+
+	/** `jj workspace forget`: jj stops tracking the workspace; its files stay on disk. */
+	async forgetWorkspace(name: string): Promise<void> {
+		await this.exec(['workspace', 'forget', '--', name]);
 	}
 
 	async getCommits(revset: string): Promise<JjCommit[]> {

@@ -182,8 +182,24 @@ export class ScmView implements Disposable {
 				tooltip: `@ ${workingCopy.changeId}\n${workingCopy.description || l10n.t('(no description set)')}`,
 				arguments: [this.sourceControl],
 			},
+			this.workspaceCommand(),
 			this.syncCommand(),
 		].filter((c): c is Command => !!c);
+	}
+
+	/** With several jj workspaces: which one this window is, and a click to open another. */
+	private workspaceCommand(): Command | undefined {
+		const { repository } = this;
+		const current = repository.currentWorkspace;
+		if (repository.workspaces.length < 2 || !current) {
+			return undefined;
+		}
+		return {
+			command: 'jj.workspace.open',
+			title: `$(folder-library) ${current.name}`,
+			tooltip: l10n.t('jj workspace {0} (of {1}). Click to open another workspace.', current.name, repository.workspaces.length),
+			arguments: [this.sourceControl],
+		};
 	}
 
 	private syncCommand(): Command | undefined {

@@ -10,7 +10,7 @@ import { commands, Disposable, env, l10n, LogOutputChannel, Memento, ProgressLoc
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
 import { mergeCli } from './codeCli';
 import { DescriptionEditor } from './descriptionEditor';
-import { shortId } from './format';
+import { firstLine, shortId } from './format';
 import { GerritFlow } from './gerritFlow';
 import type { RebaseOp } from './graph/rebase';
 import { GraphView } from './graphView';
@@ -194,6 +194,136 @@ export class CommandCenter implements Disposable {
 		}
 		const changes = await repository.jj.getChanges(commit.commitId);
 		await openChanges(repository, changeDiffTitle(commit), changes, baseRev(commit), commit.commitId);
+	}
+
+	/** The base last used by "Show Changes Since…", per repository root. */
+	private lastDiffBase = new Map<string, string>();
+
+	/**
+	 * Alt+J B: everything your branch changed since a base (default `trunk()`), like a pull
+	 * request's diff: from where @ forked off the base (`fork_point(base | @)`) to the files on
+	 * disk, so commits that landed on the base meanwhile don't show up reversed.
+	 */
+	@command('jj.diffSince', { repository: true })
+	async diffSince(repository: Repository): Promise<void> {
+		const wc = repository.workingCopy;
+		if (!wc) {
+			return;
+		}
+		const base = await this.pickDiffBase(repository);
+		if (!base) {
+			return;
+		}
+		const [forkPoint, ...more] = await repository.jj.getCommits(`fork_point((${base}) | @)`);
+		if (!forkPoint || more.length > 0) {
+			window.showErrorMessage(l10n.t('jj: {0} and @ have no single common ancestor.', base));
+			return;
+		}
+		this.lastDiffBase.set(repository.root, base);
+		const changes = await repository.jj.getChangesBetween(forkPoint.commitId, wc.commitId);
+		await openChanges(repository, l10n.t('Since {0} ({1})', base, shortId(forkPoint.changeId)), changes, forkPoint.commitId, undefined);
+	}
+
+	private async pickDiffBase(repository: Repository): Promise<string | undefined> {
+		type Pick = QuickPickItem & { revset?: string };
+		const bookmarks = repository.log.commits
+			.filter(c => !c.currentWorkingCopy && c.bookmarks.length > 0)
+			.flatMap(c => c.bookmarks.map(b => ({ label: b, description: changeTitle(c), revset: JSON.stringify(b) })));
+		const last = this.lastDiffBase.get(repository.root);
+		const picks: Pick[] = [
+			...(last && last !== 'trunk()' ? [{ label: last, description: l10n.t('last used'), revset: last }] : []),
+			{ label: 'trunk()', description: repository.sync.trunk ?? l10n.t('the main bookmark of the default remote'), revset: 'trunk()' },
+			...(bookmarks.length ? [{ label: l10n.t('Bookmarks'), kind: QuickPickItemKind.Separator }, ...bookmarks] : []),
+			{ label: '', kind: QuickPickItemKind.Separator },
+			{ label: l10n.t('$(edit) Revset…') },
+		];
+		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('Show what changed since… (from where @ forked off it)'), matchOnDescription: true });
+		if (!pick) {
+			return undefined;
+		}
+		if (pick.revset) {
+			return pick.revset;
+		}
+		return (await window.showInputBox({ prompt: l10n.t('Base revset'), value: last ?? 'trunk()' }))?.trim() || undefined;
+	}
+
+	// --- Workspaces (jj workspace) ------------------------------------------------------------
+
+	/** Alt+J W / the status bar: open another workspace of this repository in a new window. */
+	@command('jj.workspace.open', { repository: true })
+	async openWorkspace(repository: Repository): Promise<void> {
+		await repository.refresh();
+		const current = repository.currentWorkspace;
+		type Pick = QuickPickItem & { root?: string; add?: boolean };
+		const picks: Pick[] = [
+			...repository.workspaces.filter(w => w !== current).map(w => ({
+				label: w.name,
+				description: `${shortId(w.changeId)} ${firstLine(w.description) || l10n.t('(no description set)')}`,
+				detail: w.root ?? l10n.t('(location unknown)'),
+				root: w.root,
+			})),
+			{ label: l10n.t('$(add) Add Workspace…'), add: true },
+		];
+		const pick = await window.showQuickPick(picks, {
+			placeHolder: current ? l10n.t('This window is workspace {0}. Open which workspace in a new window?', current.name) : l10n.t('Open which workspace in a new window?'),
+		});
+		if (pick?.add) {
+			return this.addWorkspace(repository);
+		}
+		if (pick?.root) {
+			await commands.executeCommand('vscode.openFolder', Uri.file(pick.root), { forceNewWindow: true });
+		}
+	}
+
+	/** `jj workspace add`: a second working copy of the repository, next to this one by default. */
+	@command('jj.workspace.add', { repository: true })
+	async addWorkspace(repository: Repository): Promise<void> {
+		const taken = new Set(repository.workspaces.map(w => w.name));
+		const name = (await window.showInputBox({
+			prompt: l10n.t('Name of the new jj workspace'),
+			validateInput: v => !v.trim() ? l10n.t('Enter a name.') : taken.has(v.trim()) ? l10n.t('A workspace named {0} exists.', v.trim()) : undefined,
+		}))?.trim();
+		if (!name) {
+			return;
+		}
+		const suggested = path.join(path.dirname(repository.root), `${path.basename(repository.root)}-${name}`);
+		const destination = (await window.showInputBox({
+			prompt: l10n.t('Folder for workspace {0} (must not exist yet, or be empty)', name),
+			value: suggested,
+			valueSelection: [path.dirname(suggested).length + 1, suggested.length],
+		}))?.trim();
+		if (!destination) {
+			return;
+		}
+		await this.ui.withProgress(l10n.t('Adding workspace…'), () => repository.run(jj => jj.addWorkspace(path.resolve(repository.root, destination), name)));
+		const open = l10n.t('Open in New Window');
+		if (await window.showInformationMessage(l10n.t('Added jj workspace {0}, with a new change on top of @\'s parent.', name), open) === open) {
+			await commands.executeCommand('vscode.openFolder', Uri.file(path.resolve(repository.root, destination)), { forceNewWindow: true });
+		}
+	}
+
+	/** `jj workspace forget`: stop tracking another workspace; its folder stays on disk. */
+	@command('jj.workspace.forget', { repository: true })
+	async forgetWorkspace(repository: Repository): Promise<void> {
+		await repository.refresh();
+		const current = repository.currentWorkspace;
+		const others = repository.workspaces.filter(w => w !== current);
+		if (others.length === 0) {
+			window.showInformationMessage(l10n.t('This repository has no other jj workspaces.'));
+			return;
+		}
+		const pick = await window.showQuickPick(others.map(w => ({ label: w.name, description: w.root, workspace: w })), { placeHolder: l10n.t('Forget which jj workspace?') });
+		if (!pick || !await this.ui.confirm(l10n.t('Forget jj workspace {0}?', pick.workspace.name), l10n.t('Forget'),
+			l10n.t('jj stops tracking it; its folder and files stay on disk (delete them yourself). Its working-copy change stays too, unless it is empty. This can be undone with jj: Undo.'))) {
+			return;
+		}
+		await this.ui.mutate(repository, l10n.t('Forgetting workspace…'), jj => jj.forgetWorkspace(pick.workspace.name), l10n.t('Forgot jj workspace {0}.', pick.workspace.name));
+	}
+
+	/** `jj workspace update-stale`, also offered automatically when a refresh finds @ stale. */
+	@command('jj.workspace.updateStale', { repository: true })
+	async updateStale(repository: Repository): Promise<void> {
+		await this.ui.withProgress(l10n.t('Updating working copy…'), () => repository.run(jj => jj.updateStale()));
 	}
 
 	// --- Resources --------------------------------------------------------------------------

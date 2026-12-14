@@ -380,10 +380,42 @@
 				"icon": "$(diff-multiple)"
 			},
 			{
+				"command": "jj.diffSince",
+				"title": "Show Changes Since… (trunk(), a bookmark, a revset)",
+				"category": "jj",
+				"icon": "$(git-compare)"
+			},
+			{
 				"command": "jj.change.showDiff",
 				"title": "Show Diff",
 				"category": "jj",
 				"icon": "$(diff-multiple)"
+			},
+			{
+				"command": "jj.workspace.open",
+				"title": "Open Workspace…",
+				"category": "jj",
+				"icon": "$(folder-library)"
+			},
+			{
+				"command": "jj.workspace.add",
+				"title": "Add Workspace… (jj workspace add)",
+				"category": "jj"
+			},
+			{
+				"command": "jj.workspace.forget",
+				"title": "Forget Workspace… (jj workspace forget)",
+				"category": "jj"
+			},
+			{
+				"command": "jj.workspace.updateStale",
+				"title": "Update Stale Working Copy (jj workspace update-stale)",
+				"category": "jj"
+			},
+			{
+				"command": "jj.blame.toggle",
+				"title": "Toggle Line Blame",
+				"category": "jj"
 			}
 		],
 		"views": {
@@ -599,6 +631,30 @@
 				{
 					"command": "jj.change.showDiff",
 					"when": "false"
+				},
+				{
+					"command": "jj.diffSince",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.workspace.open",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.workspace.add",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.workspace.forget",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.workspace.updateStale",
+					"when": "jj.hasRepository"
+				},
+				{
+					"command": "jj.blame.toggle",
+					"when": "jj.hasRepository"
 				}
 			],
 			"scm/title": [
@@ -641,6 +697,26 @@
 					"command": "jj.gerrit.upload",
 					"group": "2_remote@2",
 					"when": "scmProvider == jj && jj.gerritMode"
+				},
+				{
+					"command": "jj.diffSince",
+					"group": "1_change@9",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.workspace.open",
+					"group": "3_workspace@1",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.workspace.add",
+					"group": "3_workspace@2",
+					"when": "scmProvider == jj"
+				},
+				{
+					"command": "jj.workspace.forget",
+					"group": "3_workspace@3",
+					"when": "scmProvider == jj"
 				}
 			],
 			"scm/resourceGroup/context": [
@@ -1127,6 +1203,21 @@
 				"command": "jj.splitSelectedLines",
 				"key": "alt+j shift+t",
 				"when": "jj.hasRepository && editorTextFocus && (resourceScheme == file || resourceScheme == jj) && !isInDiffLeftEditor"
+			},
+			{
+				"command": "jj.diffSince",
+				"key": "alt+j b",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.workspace.open",
+				"key": "alt+j w",
+				"when": "jj.hasRepository"
+			},
+			{
+				"command": "jj.blame.toggle",
+				"key": "alt+j a",
+				"when": "jj.hasRepository"
 			}
 		],
 		"configuration": {
@@ -1179,8 +1270,12 @@
 				},
 				"jj.repositoryScanIgnoredFolders": {
 					"type": "array",
-					"items": { "type": "string" },
-					"default": ["node_modules"],
+					"items": {
+						"type": "string"
+					},
+					"default": [
+						"node_modules"
+					],
 					"description": "Folder names skipped when looking for nested jj repositories. Hidden folders (starting with a dot) are always skipped."
 				},
 				"jj.promptToDisableGitInColocatedRepos": {
@@ -1253,6 +1348,11 @@
 					"default": 180,
 					"minimum": 30,
 					"description": "Seconds between automatic fetches (minimum 30)."
+				},
+				"jj.blame.currentLine": {
+					"type": "boolean",
+					"default": true,
+					"description": "Show who last changed the cursor's line, when and in which change (jj file annotate), after the line. Hover it for the change and links to its diff. Alt+J A toggles it."
 				}
 			}
 		},

@@ -41,6 +41,10 @@ The **Source Control** view shows the working-copy change (@) and its parent (@-
    what's left in @.
 4. **Alt+J Shift+V** shows the change you've built, @- against its parent (`jj diff -r @-`).
 
+**Alt+J B** shows everything your branch changed, like a pull request's diff: pick `trunk()`, a
+bookmark or any revset, and you get one tab from where @ forked off it (`fork_point`) to your
+files on disk.
+
 **Splitting a change** (`jj split`): what you pick moves into a new change placed before the
 rest, with the description you give it; the rest keeps the original description.
 
@@ -77,6 +81,22 @@ multi-line description in an editor tab), rebase onto…, squash into parent, sp
 conflicts, bookmarks, push, copy change ID.
 
 Prefer a plain list? Set `"jj.changesView": "list"`.
+
+## Line blame
+
+The cursor's line ends with who last changed it, when, and the change's description
+(`jj file annotate`). Hover that text for the full description and links: **Open Changes**
+(this file's diff in that change, at this line), all files of the change, copy its ID, or edit it.
+It works in diff tabs too, so opening a line's change and moving to the left side walks back
+through the line's history. Not shown while a file has unsaved edits. **Alt+J A** (or
+`jj.blame.currentLine`) turns it off.
+
+## Workspaces
+
+With several jj workspaces (`jj workspace add`), the status bar shows which one this window is;
+click it or press **Alt+J W** to open another in a new window. The Source Control **…** menu
+adds and forgets workspaces. If another workspace rewrites this one's change, you're offered
+**Update Working Copy** (`jj workspace update-stale`).
 
 ## Undo
 
@@ -138,6 +158,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J Shift+S** | squash the selected lines, or the hunk at the cursor, into @- |
 | **Alt+J V** | show everything in @ in one diff (`jj diff`) |
 | **Alt+J Shift+V** | show the change being built, @- (`jj diff -r @-`) |
+| **Alt+J B** | show everything changed since `trunk()`, a bookmark or a revset |
 | **Alt+J T** | split files out of @ into a new change (`jj split`) |
 | **Alt+J Shift+T** | split the selected lines into a new change |
 | **Alt+J D** | describe @ in an editor tab |
@@ -145,6 +166,8 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | **Alt+J U** / **R** | undo / redo |
 | **Alt+J F** / **P** | fetch / push (or upload to Gerrit) |
 | **Alt+J G** / **O** | go to the jj Changes / jj Operations view |
+| **Alt+J W** | open another jj workspace of this repository |
+| **Alt+J A** | turn line blame on or off |
 
 ## Settings
 
@@ -164,6 +187,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
 | `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
 | `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |
+| `jj.blame.currentLine` | `true` | Show who last changed the cursor's line, after it (hover for details). |
 | `jj.repositoryScanMaxDepth` | `1` | Folder levels below each workspace folder searched for nested repositories (`0` = none). Deeper ones open when you open one of their files. |
 | `jj.repositoryScanIgnoredFolders` | `["node_modules"]` | Folder names skipped by that search (hidden folders always are). |
 | `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |
