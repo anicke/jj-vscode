@@ -9,7 +9,7 @@ import * as path from 'path';
 import { commands, Disposable, l10n, Uri, WebviewView, WebviewViewProvider, window } from 'vscode';
 import { ChangeFileNode, ChangeNode, ChangeSelection } from './changesView';
 import { FromWebview, GraphCommit, ToWebview } from './graph/protocol';
-import { JjCommit } from './jj';
+import { JjCommit, remoteBookmarksElsewhere } from './jj';
 import { Model, pickRepository } from './model';
 import { Repository } from './repository';
 import { firstLine } from './format';
@@ -192,7 +192,7 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 		author: c.author.name,
 		timestamp: c.author.timestamp,
 		bookmarks: c.bookmarkLabels,
-		remoteBookmarks: c.remoteBookmarks,
+		remoteBookmarks: remoteBookmarksElsewhere(c),
 		wc: c.currentWorkingCopy,
 		immutable: c.immutable,
 		conflict: c.conflict,

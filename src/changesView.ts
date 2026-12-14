@@ -15,7 +15,7 @@ import {
 	ThemeColor, ThemeIcon, TreeDataProvider, TreeDragAndDropController, TreeItem, TreeItemCollapsibleState, TreeView,
 	Uri, window, l10n,
 } from 'vscode';
-import { baseRev, JjCommit, JjFileChange } from './jj';
+import { baseRev, JjCommit, JjFileChange, remoteBookmarksElsewhere } from './jj';
 import { Model } from './model';
 import { Repository } from './repository';
 import { diffSides, DiffSides } from './uri';
@@ -147,8 +147,7 @@ export class ChangesView implements ChangeSelection, TreeDataProvider<Node>, Tre
 		item.description = [
 			shortId(commit.changeId),
 			...commit.bookmarkLabels,
-			// Remote bookmarks are only worth showing when the local one is elsewhere (or absent).
-			...commit.remoteBookmarks.filter(r => !commit.bookmarks.includes(r.slice(0, r.lastIndexOf('@')))),
+			...remoteBookmarksElsewhere(commit),
 			commit.divergent ? l10n.t('divergent') : undefined,
 			parentHint,
 		].filter(Boolean).join('  ');

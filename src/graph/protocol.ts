@@ -20,6 +20,7 @@ export interface GraphCommit {
 	author: string;
 	timestamp: string;
 	bookmarks: string[];
+	/** Remote bookmarks whose local bookmark is elsewhere or absent (`name@remote`). */
 	remoteBookmarks: string[];
 	wc: boolean;
 	immutable: boolean;

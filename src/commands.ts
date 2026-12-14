@@ -691,28 +691,7 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.setBookmark')
 	async setBookmark(node: ChangeNode): Promise<void> {
-		const { repository, commit } = node;
-		const existing = await repository.jj.listBookmarks();
-		type Pick = QuickPickItem & { name?: string };
-		const picks: Pick[] = [
-			{ label: l10n.t('$(add) New bookmark…') },
-			...existing.map(name => ({
-				label: `$(bookmark) ${name}`,
-				description: commit.bookmarks.includes(name) ? l10n.t('already here') : undefined,
-				name,
-			})),
-		];
-		const pick = await window.showQuickPick(picks, { placeHolder: l10n.t('Set bookmark on {0}', shortId(commit.changeId)) });
-		if (!pick) {
-			return;
-		}
-		const name = pick.name ?? await window.showInputBox({
-			prompt: l10n.t('New bookmark name'),
-			validateInput: v => !v.trim() ? l10n.t('Enter a name') : existing.includes(v.trim()) ? l10n.t('Bookmark exists; pick it from the list to move it') : undefined,
-		});
-		if (name?.trim()) {
-			await this.bookmarks.setBookmarkTo(repository, name.trim(), commit);
-		}
+		await this.bookmarks.setOn(node.repository, node.commit);
 	}
 
 	@command('jj.change.renameBookmark')
@@ -734,16 +713,12 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.change.deleteBookmark')
 	async deleteBookmark(node: ChangeNode): Promise<void> {
-		const { repository, commit } = node;
-		const names = commit.bookmarks.length === 1 ? commit.bookmarks
-			: (await window.showQuickPick(commit.bookmarks.map(b => ({ label: b, picked: false })), { canPickMany: true, placeHolder: l10n.t('Bookmarks to delete') }))?.map(p => p.label);
-		if (!names?.length) {
-			return;
+		const { bookmarks } = node.commit;
+		const names = bookmarks.length === 1 ? bookmarks
+			: (await window.showQuickPick(bookmarks, { canPickMany: true, placeHolder: l10n.t('Bookmarks to delete') }));
+		if (names?.length) {
+			await this.bookmarks.delete(node.repository, names);
 		}
-		if (!await this.ui.confirm(l10n.t('Delete bookmark {0}?', names.join(', ')), l10n.t('Delete'), l10n.t('The deletion is propagated to the remote on the next push. Changes are not abandoned.'))) {
-			return;
-		}
-		await this.ui.mutate(repository, l10n.t('Deleting bookmark…'), jj => jj.deleteBookmarks(names), l10n.t('Deleted bookmark {0}.', names.join(', ')));
 	}
 
 	@command('jj.git.fetch', { repository: true })
@@ -758,7 +733,13 @@ export class CommandCenter implements Disposable {
 
 	@command('jj.git.push', { repository: true })
 	async gitPush(repository: Repository): Promise<void> {
-		await this.push(repository, {});
+		// Nothing to push is often a bookmark left behind by `jj commit`: offer to advance it.
+		await this.push(repository, {}, async nothing => {
+			const advanced = await this.bookmarks.offerAdvanceAndPush(repository, nothing);
+			if (advanced) {
+				await this.push(repository, advanced);
+			}
+		});
 	}
 
 	@command('jj.change.push')
@@ -775,19 +756,15 @@ export class CommandCenter implements Disposable {
 		await this.push(node.repository, { bookmarks, changes });
 	}
 
-	/** Dry run first and show exactly what would be pushed, then push on confirmation. */
-	private async push(repository: Repository, target: PushTarget): Promise<void> {
+	/**
+	 * Dry run first and show exactly what would be pushed, then push on confirmation.
+	 * `whenNothing` gets jj's message when there is nothing to push (default: show it).
+	 */
+	private async push(repository: Repository, target: PushTarget, whenNothing = async (message: string) => { window.showInformationMessage(message); }): Promise<void> {
 		await workspace.saveAll(false);
 		const plan = await this.ui.withProgress(l10n.t('Checking what to push…'), () => repository.jj.gitPush(target, true));
 		if (plan.changes.length === 0) {
-			const nothing = plan.notes.join('\n') || l10n.t('Nothing to push.');
-			if (target.bookmarks || target.changes) {
-				window.showInformationMessage(nothing);
-				return;
-			}
-			// A plain push with nothing to push: often a bookmark left behind by `jj commit`.
-			const advanced = await this.bookmarks.offerAdvanceAndPush(repository, nothing);
-			return advanced && this.push(repository, advanced);
+			return whenNothing(plan.notes.join('\n') || l10n.t('Nothing to push.'));
 		}
 		const force = plan.changes.some(c => /move sideways|move backward/.test(c));
 		const proceed = await this.ui.confirm(

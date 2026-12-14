@@ -354,10 +354,9 @@ export function parseOperations(stdout: string): JjOperation[] {
 }
 
 /**
- * Quote a repo-relative path as a fileset that matches exactly that file, so paths containing
- * spaces, globs or fileset operators are never misinterpreted.
+ * A bookmark name as an exact string pattern, so `*`, `?` and `glob:` in names are literal.
+ * Every bookmark argument that jj reads as a pattern goes through this.
  */
-/** A bookmark name as an exact string pattern, so `*`, `?` and `glob:` in names are literal. */
 export function exactPattern(name: string): string {
 	return `exact:${JSON.stringify(name)}`;
 }
@@ -367,6 +366,15 @@ export function remoteBookmarkSymbol(name: string, remote: string): string {
 	return `${JSON.stringify(name)}@${JSON.stringify(remote)}`;
 }
 
+/** Remote bookmarks worth showing beside a commit: those whose local bookmark is elsewhere (or absent). */
+export function remoteBookmarksElsewhere(commit: Pick<JjCommit, 'bookmarks' | 'remoteBookmarks'>): string[] {
+	return commit.remoteBookmarks.filter(r => !commit.bookmarks.includes(r.slice(0, r.lastIndexOf('@'))));
+}
+
+/**
+ * Quote a repo-relative path as a fileset that matches exactly that file, so paths containing
+ * spaces, globs or fileset operators are never misinterpreted.
+ */
 export function fileset(relPath: string): string {
 	const posix = relPath.split(path.sep).join('/');
 	return `root-file:"${posix.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`;
@@ -1031,7 +1039,7 @@ export class JjRepository {
 	 */
 	async setBookmark(name: string, revision: string, allowBackwards = false): Promise<void> {
 		if (!allowBackwards) {
-			const notBehind = await this.exec(['log', '--no-graph', '-r', `bookmarks(exact:${JSON.stringify(name)}) ~ ::${rev(revision)}`,
+			const notBehind = await this.exec(['log', '--no-graph', '-r', `bookmarks(${exactPattern(name)}) ~ ::${rev(revision)}`,
 				'-T', '"x\\n"'], { ignoreWorkingCopy: true });
 			if (notBehind.trim()) {
 				throw new BookmarkBackwardsError(`Moving bookmark ${name} backwards or sideways`);
@@ -1087,7 +1095,7 @@ export class JjRepository {
 
 	async gitPush(target: PushTarget, dryRun: boolean): Promise<PushPlan> {
 		const args = ['git', 'push',
-			...(target.bookmarks ?? []).flatMap(b => ['-b', b]),
+			...(target.bookmarks ?? []).flatMap(b => ['-b', exactPattern(b)]),
 			...(target.changes ?? []).flatMap(c => ['-c', rev(c)]),
 			...(dryRun ? ['--dry-run'] : [])];
 		return parsePushOutput(await this.execRemote(args));
