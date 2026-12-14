@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The Source Control row no longer shows the last operation; the jj Operations view has it.
+
 ## 0.2.1
 
 - **Faster refreshes**: file events that don't change anything (e.g. build output in ignored

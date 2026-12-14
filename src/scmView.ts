@@ -15,7 +15,6 @@ import {
 import { firstLine, shortId } from './format';
 import { baseRev, JjFileChange, JjFileStatus, SYNC_COUNT_CAP } from './jj';
 import { Repository } from './repository';
-import { isBackgroundOperation, operationLabel } from './undoStack';
 import { diffSides, DiffSides, toJjUri } from './uri';
 import { dispose, isDescendant } from './util';
 
@@ -176,8 +175,6 @@ export class ScmView implements Disposable {
 		if (!workingCopy) {
 			return;
 		}
-		const lastUserOp = repository.operations.find(op => !isBackgroundOperation(op));
-		const undo = repository.undoState.undoTarget;
 		this.sourceControl.statusBarCommands = [
 			{
 				command: 'jj.describeInEditor',
@@ -185,11 +182,6 @@ export class ScmView implements Disposable {
 				tooltip: `@ ${workingCopy.changeId}\n${workingCopy.description || l10n.t('(no description set)')}`,
 				arguments: [this.sourceControl],
 			},
-			...(lastUserOp ? [{
-				command: 'jj.operations.focus',
-				title: `$(history) ${truncate(operationLabel(lastUserOp), 40)}`,
-				tooltip: undo ? l10n.t('Last operation: {0}\nUndo would revert: {1}', operationLabel(lastUserOp), operationLabel(undo.first)) : operationLabel(lastUserOp),
-			}] : []),
 			...[this.syncCommand()].filter((c): c is Command => !!c),
 		];
 	}
@@ -219,8 +211,4 @@ export class ScmView implements Disposable {
 	dispose(): void {
 		this.disposables = dispose(this.disposables);
 	}
-}
-
-function truncate(text: string, max: number): string {
-	return text.length > max ? text.slice(0, max - 1) + '…' : text;
 }
