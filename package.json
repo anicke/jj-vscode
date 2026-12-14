@@ -613,16 +613,6 @@
 					"when": "scmProvider == jj"
 				},
 				{
-					"command": "jj.undo",
-					"group": "navigation@3",
-					"when": "scmProvider == jj"
-				},
-				{
-					"command": "jj.redo",
-					"group": "navigation@4",
-					"when": "scmProvider == jj"
-				},
-				{
 					"command": "jj.refresh",
 					"group": "navigation@5",
 					"when": "scmProvider == jj"
