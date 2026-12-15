@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.4.0
+## 0.4.1
+
+(0.4.0 was tagged but not published; its changes are all here.)
 
 - **Graph hover**: hovering a change in the jj Changes graph shows a card like VS Code's hovers
   instead of a plain tooltip: change and commit ids, working copy / immutable / empty /
