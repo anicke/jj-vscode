@@ -1353,8 +1353,8 @@
 				},
 				"jj.promptToDisableGitInColocatedRepos": {
 					"type": "boolean",
-					"default": true,
-					"description": "Offer to disable VS Code's built-in Git extension for workspaces with colocated jj+git repositories."
+					"default": false,
+					"description": "Offer to disable VS Code's built-in Git extension for workspaces with colocated jj+git repositories. Off by default; the Command Palette has Disable Git Extension for This Workspace."
 				},
 				"jj.useIntegratedAskPass": {
 					"type": "boolean",

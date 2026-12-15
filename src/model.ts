@@ -11,7 +11,7 @@
 
 import * as fs from 'fs';
 import * as path from 'path';
-import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, Memento, QuickPickItem, TextEditor, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
+import { commands, ConfigurationTarget, Disposable, Event, EventEmitter, LogOutputChannel, QuickPickItem, TextEditor, Uri, window, workspace, WorkspaceFolder, l10n } from 'vscode';
 import { findJjRoot, findNestedJjRoots } from './discovery';
 import { Jj } from './jj';
 import { Repository } from './repository';
@@ -36,7 +36,7 @@ export class Model implements Disposable {
 	readonly isInitialized: Promise<void>;
 	private disposables: Disposable[] = [];
 
-	constructor(readonly jj: Jj, private readonly logger: LogOutputChannel, private readonly workspaceState: Memento) {
+	constructor(readonly jj: Jj, private readonly logger: LogOutputChannel) {
 		this.disposables.push(workspace.onDidChangeWorkspaceFolders(({ added, removed }) => {
 			for (const folder of removed) {
 				this.closeRepositoriesOutside(folder);
@@ -160,15 +160,14 @@ export class Model implements Disposable {
 
 	/**
 	 * In a colocated repo (.jj next to .git), VS Code's Git extension shows the same repo as a
-	 * detached HEAD with confusing state. Offer to turn it off for this workspace.
+	 * detached HEAD with confusing state. Offer to turn it off for this workspace,
+	 * if `jj.promptToDisableGitInColocatedRepos` is on (off by default).
 	 */
 	private async maybePromptToDisableGit(root: string): Promise<void> {
-		const key = 'jj.colocatedPromptDismissed';
 		const config = workspace.getConfiguration();
 		if (!fs.existsSync(path.join(root, '.git'))
-			|| !config.get<boolean>('jj.promptToDisableGitInColocatedRepos', true)
-			|| config.get<boolean>('git.enabled', true) === false
-			|| this.workspaceState.get<boolean>(key)) {
+			|| !config.get<boolean>('jj.promptToDisableGitInColocatedRepos', false)
+			|| config.get<boolean>('git.enabled', true) === false) {
 			return;
 		}
 
@@ -181,7 +180,8 @@ export class Model implements Disposable {
 		if (choice === disable) {
 			await setGitEnabled(false);
 		} else if (choice === never) {
-			await this.workspaceState.update(key, true);
+			// For every repo, not just this one.
+			await config.update('jj.promptToDisableGitInColocatedRepos', false, ConfigurationTarget.Global);
 		}
 	}
 

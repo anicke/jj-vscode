@@ -216,7 +216,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.blame.currentLine` | `false` | Show who last changed the cursor's line, after it (hover for details). |
 | `jj.repositoryScanMaxDepth` | `1` | Folder levels below each workspace folder searched for nested repositories (`0` = none). Deeper ones open when you open one of their files. |
 | `jj.repositoryScanIgnoredFolders` | `["node_modules"]` | Folder names skipped by that search (hidden folders always are). |
-| `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |
+| `jj.promptToDisableGitInColocatedRepos` | `false` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |
 
 ## More
 

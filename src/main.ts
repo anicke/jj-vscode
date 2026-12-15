@@ -54,7 +54,7 @@ export async function activate(context: ExtensionContext): Promise<TestApi | und
 		jj.gitEnv = silent => askpass.getEnv(silent);
 	}
 
-	const model = new Model(jj, logger, context.workspaceState);
+	const model = new Model(jj, logger);
 	const changesView = new ChangesView(model);
 	const descriptionEditor = new DescriptionEditor(logger);
 	const graphView = new GraphView(model, context.extensionUri);

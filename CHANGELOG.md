@@ -15,6 +15,9 @@
 - **Resolve by Keeping One Side…** in a conflicted file's menu (`jj resolve --tool :ours` /
   `:theirs`).
 - **Line blame** is now off by default; **Alt+J A** / `jj.blame.currentLine` turn it on.
+- The offer to disable VS Code's Git extension in colocated repos is now off by default
+  (`jj.promptToDisableGitInColocatedRepos`), so it no longer asks in every repo. When it is on,
+  *Don't Ask Again* turns it off for all repos, not just the current workspace.
 
 ## 0.3.0
 
