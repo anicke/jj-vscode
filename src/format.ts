@@ -10,7 +10,14 @@ export function shortId(id: string): string {
 
 /** The first non-blank line: jj keeps a description's leading blank lines. */
 export function firstLine(text: string): string {
-	return text.split('\n').find(l => l.trim()) ?? '';
+	return splitDescription(text).subject;
+}
+
+/** A description's first non-blank line, and the rest after it, trimmed. */
+export function splitDescription(text: string): { subject: string; body: string } {
+	const lines = text.split('\n');
+	const i = lines.findIndex(l => l.trim());
+	return i < 0 ? { subject: '', body: '' } : { subject: lines[i], body: lines.slice(i + 1).join('\n').trim() };
 }
 
 /** Fills `{0}`-style placeholders; the extension passes `l10n.t` instead to translate. */

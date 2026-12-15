@@ -137,16 +137,7 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	twisty.addEventListener('click', e => { e.stopPropagation(); toggleExpand(commit.id); });
 	div.append(twisty);
 
-	const id = el('span', { class: 'id' });
-	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, shortId(commit.changeId).slice(commit.changeIdPrefix.length)));
-	div.append(id);
-	for (const b of commit.bookmarks) {
-		// `name??`: conflicted (jj's marker), shown as a warning.
-		div.append(el('span', { class: b.endsWith('??') ? 'pill warn' : 'pill' }, b));
-	}
-	for (const b of commit.remoteBookmarks) {
-		div.append(el('span', { class: 'pill remote' }, b));
-	}
+	div.append(changeIdEl(commit, shortId(commit.changeId)), ...refPills(commit));
 	if (commit.conflict) {
 		div.append(el('span', { class: 'pill warn' }, 'conflict'));
 	}
@@ -159,6 +150,19 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 		div.append(el('span', { class: 'meta' }, fromNow(commit.timestamp)));
 	}
 	return div;
+}
+
+/** The change id with its shortest unique prefix highlighted, like jj log. */
+function changeIdEl(commit: GraphCommit, shown: string): HTMLElement {
+	const id = el('span', { class: 'id' });
+	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, shown.slice(commit.changeIdPrefix.length)));
+	return id;
+}
+
+function refPills(commit: GraphCommit): HTMLElement[] {
+	// `name??`: conflicted (jj's marker), shown as a warning.
+	return [...commit.bookmarks.map(b => el('span', { class: b.endsWith('??') ? 'pill warn' : 'pill' }, b)),
+		...commit.remoteBookmarks.map(b => el('span', { class: 'pill remote' }, b))];
 }
 
 function fileRow(commit: GraphCommit, file: GraphFile | undefined, row: GraphRow, width: number): HTMLElement {
@@ -348,7 +352,8 @@ let hideTimer: ReturnType<typeof setTimeout> | undefined;
 /** The row a card is shown or pending for, and the one shown. */
 let hoverTarget: string | undefined;
 let hoverShown: string | undefined;
-let lastPointer = { x: 0, y: 0 };
+/** Where the pointer entered the row: the card's left edge. */
+let hoverX = 0;
 
 rowsEl.addEventListener('mouseover', e => {
 	const row = rowOf(e);
@@ -358,15 +363,14 @@ rowsEl.addEventListener('mouseover', e => {
 	}
 	clearTimeout(hideTimer);
 	if (row.dataset.id !== hoverTarget) {
+		hoverX = e.clientX;
 		scheduleShow(row);
 	}
 });
-rowsEl.addEventListener('mousemove', e => { lastPointer = { x: e.clientX, y: e.clientY }; });
 rowsEl.addEventListener('mouseleave', () => scheduleHide());
 rowsEl.addEventListener('mousedown', () => hideHover());
 hoverEl.addEventListener('mouseenter', () => {
-	clearTimeout(hideTimer);
-	clearTimeout(showTimer);
+	cancelHoverTimers();
 	hoverTarget = hoverShown;
 });
 hoverEl.addEventListener('mouseleave', () => scheduleHide());
@@ -374,8 +378,13 @@ window.addEventListener('scroll', e => { if (!hoverEl.contains(e.target as Node)
 window.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'c') { hideHover(); } });
 window.addEventListener('blur', () => hideHover());
 
-function scheduleShow(row: HTMLElement): void {
+function cancelHoverTimers(): void {
 	clearTimeout(showTimer);
+	clearTimeout(hideTimer);
+}
+
+function scheduleShow(row: HTMLElement): void {
+	cancelHoverTimers();
 	hoverTarget = row.dataset.id;
 	showTimer = setTimeout(() => {
 		const commit = state.byId.get(row.dataset.id!);
@@ -386,17 +395,18 @@ function scheduleShow(row: HTMLElement): void {
 }
 
 function scheduleHide(): void {
-	clearTimeout(showTimer);
+	cancelHoverTimers();
 	hoverTarget = undefined;
-	clearTimeout(hideTimer);
 	if (hoverShown) {
 		hideTimer = setTimeout(hideHover, HOVER_GRACE);
 	}
 }
 
 function hideHover(): void {
-	clearTimeout(showTimer);
-	clearTimeout(hideTimer);
+	if (!hoverTarget && !hoverShown) {
+		return;
+	}
+	cancelHoverTimers();
 	hoverTarget = hoverShown = undefined;
 	hoverEl.style.display = 'none';
 }
@@ -409,25 +419,22 @@ function showHover(commit: GraphCommit, row: HTMLElement): void {
 	// Below the row, from the pointer; above it when it would not fit.
 	const r = row.getBoundingClientRect();
 	const card = hoverEl.getBoundingClientRect();
-	const left = Math.max(4, Math.min(lastPointer.x - 12, window.innerWidth - card.width - 4));
-	const below = r.bottom;
-	const top = below + card.height <= window.innerHeight - 4 || r.top < window.innerHeight / 2
-		? below : Math.max(4, r.top - card.height);
+	const left = Math.max(4, Math.min(hoverX - 12, window.innerWidth - card.width - 4));
+	const top = r.bottom + card.height <= window.innerHeight - 4 || r.top < window.innerHeight / 2
+		? r.bottom : Math.max(4, r.top - card.height);
 	hoverEl.style.left = `${left}px`;
 	hoverEl.style.top = `${top}px`;
 }
 
 function hoverContent(commit: GraphCommit): HTMLElement[] {
 	const head = el('div', { class: 'head' });
-	const id = el('span', { class: 'id' });
-	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, commit.changeId.slice(commit.changeIdPrefix.length, 12)));
-	head.append(id, el('span', { class: 'commit', title: 'Commit id' }, shortId(commit.id)));
+	head.append(changeIdEl(commit, commit.changeId.slice(0, 12)), el('span', { class: 'commit', title: 'Commit id' }, shortId(commit.id)));
 	const tags: [string, string, boolean][] = [
 		['@ working copy', 'tag wc', commit.wc],
 		['immutable', 'tag', commit.immutable],
 		['empty', 'tag', commit.empty && !commit.root],
-		['conflict', 'tag warn', commit.conflict],
-		['divergent', 'tag warn', commit.divergent],
+		['conflict', 'pill warn', commit.conflict],
+		['divergent', 'pill warn', commit.divergent],
 		['merge', 'tag', commit.parents.length + commit.elidedParents.length > 1],
 	];
 	for (const [label, cls, on] of tags) {
@@ -446,8 +453,7 @@ function hoverContent(commit: GraphCommit): HTMLElement[] {
 		parts.push(el('div', { class: 'body' }, commit.body));
 	}
 
-	const refs = [...commit.bookmarks.map(b => el('span', { class: b.endsWith('??') ? 'pill warn' : 'pill' }, b)),
-		...commit.remoteBookmarks.map(b => el('span', { class: 'pill remote' }, b))];
+	const refs = refPills(commit);
 	if (refs.length) {
 		const line = el('div', { class: 'refs' });
 		line.append(...refs);
@@ -460,11 +466,9 @@ function hoverContent(commit: GraphCommit): HTMLElement[] {
 		who.append(el('span', { class: 'email' }, ` <${commit.authorEmail}>`));
 	}
 	const when = new Date(commit.timestamp);
-	meta.append(who, el('span', { class: 'sep' }, ' · '),
-		el('span', { title: when.toLocaleString() }, `${relativeTime(commit.timestamp, navigator.language)} (${when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })})`));
+	meta.append(who, ` · ${relativeTime(commit.timestamp, navigator.language)} (${when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })})`);
 	parts.push(meta);
-	// The Change-Id trailer is in the body already when jj wrote one.
-	if (commit.gerritChangeId && !commit.body.includes(commit.gerritChangeId)) {
+	if (commit.gerritChangeId && !commit.hasChangeIdTrailer) {
 		parts.push(el('div', { class: 'meta mono' }, `Change-Id: ${commit.gerritChangeId}`));
 	}
 	return parts;

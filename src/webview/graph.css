@@ -103,10 +103,12 @@ body {
 	border-radius: 3px;
 	font-family: var(--vscode-editor-font-family);
 	font-size: 0.9em;
+	display: none;
+}
+#drop-label, #hover {
 	background: var(--vscode-editorHoverWidget-background);
 	color: var(--vscode-editorHoverWidget-foreground);
 	border: 1px solid var(--vscode-editorHoverWidget-border);
-	display: none;
 }
 
 #preview {
@@ -145,13 +147,12 @@ svg .elided { stroke-dasharray: 4 3; }
 	min-width: 220px;
 	padding: 6px 10px 8px;
 	border-radius: 3px;
-	background: var(--vscode-editorHoverWidget-background);
-	color: var(--vscode-editorHoverWidget-foreground);
-	border: 1px solid var(--vscode-editorHoverWidget-border);
 	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
 	user-select: text;
 	cursor: auto;
 	line-height: 1.4;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
 }
 #hover .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 4px; }
 #hover .id, #hover .commit, #hover .mono { font-family: var(--vscode-editor-font-family); }
@@ -166,13 +167,10 @@ svg .elided { stroke-dasharray: 4 3; }
 	color: var(--vscode-descriptionForeground);
 }
 #hover .tag.wc { border-color: var(--vscode-focusBorder); color: var(--vscode-editorHoverWidget-foreground); }
-#hover .tag.warn { border-color: var(--vscode-charts-red); color: var(--vscode-charts-red); }
-#hover .subject { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+#hover .subject { font-weight: 600; }
 #hover .subject.none { font-weight: normal; font-style: italic; opacity: 0.7; }
 #hover .body {
 	margin-top: 4px;
-	white-space: pre-wrap;
-	overflow-wrap: anywhere;
 	max-height: 14em;
 	overflow-y: auto;
 }

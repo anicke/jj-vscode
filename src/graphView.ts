@@ -12,7 +12,7 @@ import { FromWebview, GraphCommit, ToWebview } from './graph/protocol';
 import { JjCommit, remoteBookmarksElsewhere } from './jj';
 import { Model, pickRepository } from './model';
 import { Repository } from './repository';
-import { firstLine } from './format';
+import { splitDescription } from './format';
 import { dispose } from './util';
 
 export class GraphView implements WebviewViewProvider, ChangeSelection, Disposable {
@@ -182,14 +182,15 @@ export class GraphView implements WebviewViewProvider, ChangeSelection, Disposab
 }
 
 function toGraphCommit(c: JjCommit): GraphCommit {
+	const { subject, body } = splitDescription(c.description);
 	return {
 		id: c.commitId,
 		changeId: c.changeId,
 		changeIdPrefix: c.changeIdPrefix,
 		parents: c.parents,
 		elidedParents: c.elidedParents,
-		description: firstLine(c.description),
-		body: descriptionBody(c.description),
+		description: subject,
+		body,
 		author: c.author.name,
 		authorEmail: c.author.email,
 		timestamp: c.author.timestamp,
@@ -202,12 +203,6 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 		divergent: c.divergent,
 		root: c.root,
 		gerritChangeId: c.gerritChangeId,
+		hasChangeIdTrailer: c.hasChangeIdTrailer,
 	};
-}
-
-/** A description without its first non-blank line, trimmed. */
-function descriptionBody(text: string): string {
-	const lines = text.split('\n');
-	const first = lines.findIndex(l => l.trim());
-	return first < 0 ? '' : lines.slice(first + 1).join('\n').trim();
 }

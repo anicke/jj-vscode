@@ -33,6 +33,8 @@ export interface GraphCommit {
 	divergent: boolean;
 	root: boolean;
 	gerritChangeId: string;
+	/** The description carries the Change-Id trailer (so the body shows it). */
+	hasChangeIdTrailer: boolean;
 }
 
 /** A changed file (the same shape as JjFileChange). */
