@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref, withInheritedConflicts, conflictKind, conflictSideLabels, ConflictSide } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref, withInheritedConflicts, conflictKind, conflictSideLabels, ConflictSide, JjConflict, parseResolveList } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 import { firstLine, relativeTime } from '../format';
@@ -619,7 +619,8 @@ test('conflicts @ inherits (a new change on a conflicted one, a conflicted merge
 		const changes = await repo.getChanges(wc.commitId);
 		assert.ok(!changes.some(c => c.path === 'f.txt'), "@'s diff doesn't list the inherited conflict");
 		const conflicts = await repo.getConflicts(wc.commitId);
-		assert.deepEqual(conflicts, [{ path: 'f.txt', sides: ['file', 'file'] }]);
+		assert.deepEqual(conflicts.map(c => c.path), ['f.txt']);
+		assertSides(conflicts[0], ['file', 'file']);
 		assert.deepEqual(withInheritedConflicts(changes, conflicts), [{ status: 'modified', path: 'f.txt', source: 'f.txt', conflict: true }]);
 	}
 
@@ -642,6 +643,29 @@ test('withInheritedConflicts marks listed files conflicted and keeps the rest', 
 		{ status: 'modified', path: 'c', source: 'c', conflict: true },
 	]);
 	assert.equal(withInheritedConflicts(changes, [])[0], changes[0]);
+});
+
+/** `expected` in side order; in any order where jj can't tell it (jj 0.44, see JjConflict). */
+function assertSides(conflict: JjConflict, expected: ConflictSide[]): void {
+	const sorted = (sides: ConflictSide[]) => conflict.unordered ? [...sides].sort() : sides;
+	assert.deepEqual(sorted(conflict.sides), sorted(expected));
+}
+
+test('parseResolveList reads the kinds of each conflict\'s sides', () => {
+	assert.deepEqual(parseResolveList([
+		'd    2-sided conflict including 1 deletion',
+		'f    2-sided conflict',
+		'my file.txt    3-sided conflict',
+		's    2-sided conflict including a symlink',
+		'x    2-sided conflict including 1 deletion and a directory',
+		'',
+	].join('\n')), [
+		{ path: 'd', sides: ['file', 'absent'], unordered: true },
+		{ path: 'f', sides: ['file', 'file'], unordered: true },
+		{ path: 'my file.txt', sides: ['file', 'file', 'file'], unordered: true },
+		{ path: 's', sides: ['file', 'symlink'], unordered: true },
+		{ path: 'x', sides: ['absent', 'tree'], unordered: true },
+	]);
 });
 
 /**
@@ -668,14 +692,15 @@ async function conflictedMerge(base: (root: string) => void, ...sides: ((root: s
 
 test('conflicts: each kind is classified for how it can be resolved', async () => {
 	const text = await conflictedMerge(root => write(root, 'f', 'a\n'), root => write(root, 'f', '1\n'), root => write(root, 'f', '2\n'));
-	assert.deepEqual(text.conflicts, [{ path: 'f', sides: ['file', 'file'] }]);
+	assert.deepEqual(text.conflicts.map(c => c.path), ['f']);
+	assertSides(text.conflicts[0], ['file', 'file']);
 	assert.equal(conflictKind(text.conflicts[0], false), 'merge');
 	assert.equal(conflictKind(text.conflicts[0], true), 'pickSide', 'binary');
 	assert.deepEqual(conflictSideLabels(read(text.root, 'f')), ['side1', 'side2']);
 
 	const three = await conflictedMerge(root => write(root, 'f', 'a\n'),
 		root => write(root, 'f', '1\n'), root => write(root, 'f', '2\n'), root => write(root, 'f', '3\n'));
-	assert.deepEqual(three.conflicts[0].sides, ['file', 'file', 'file']);
+	assertSides(three.conflicts[0], ['file', 'file', 'file']);
 	assert.equal(conflictKind(three.conflicts[0], false), 'markers');
 	assert.deepEqual(conflictSideLabels(read(three.root, 'f')), ['side1', 'side2', 'side3']);
 	// Editing the markers away resolves it, which is what 'markers' tells the user to do.
@@ -685,14 +710,19 @@ test('conflicts: each kind is classified for how it can be resolved', async () =
 	const dir = await conflictedMerge(root => write(root, 'x', 'a\n'),
 		root => { fs.rmSync(path.join(root, 'x')); fs.mkdirSync(path.join(root, 'x')); write(root, 'x/y', '1\n'); },
 		root => write(root, 'x', '2\n'));
-	assert.deepEqual(dir.conflicts[0].sides, ['tree', 'file']);
+	assertSides(dir.conflicts[0], ['tree', 'file']);
 	assert.equal(conflictKind(dir.conflicts[0], false), 'onDisk');
 });
 
 test('conflicts: keep one side of a deletion conflict or a binary file', async () => {
 	const deletion = async () => conflictedMerge(root => write(root, 'f', 'a\n'), root => write(root, 'f', '1\n'), root => fs.rmSync(path.join(root, 'f')));
 	const keep = await deletion();
-	assert.deepEqual(keep.conflicts[0].sides, ['file', 'absent']);
+	assertSides(keep.conflicts[0], ['file', 'absent']);
+	// The jj 0.44 path (no added_values), forced on any jj: same kinds, from `jj resolve --list`.
+	keep.jj.hasAddedValues = false;
+	const listed = await keep.repo.getConflicts((await keep.repo.getWorkingCopy()).commitId);
+	assert.deepEqual(listed, [{ path: 'f', sides: ['file', 'absent'], unordered: true }]);
+	assert.equal(conflictKind(listed[0], false), 'pickSide');
 	assert.equal(conflictKind(keep.conflicts[0], false), 'pickSide');
 	assert.deepEqual(conflictSideLabels(read(keep.root, 'f')), ['side1', 'side2']);
 	await keep.repo.keepConflictSide('f', 0);

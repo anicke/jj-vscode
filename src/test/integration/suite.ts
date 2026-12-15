@@ -521,23 +521,29 @@ test('line blame: the cursor line\'s change after it, a hover with links, and Op
 	await jj.commit('blame base');
 	fs.writeFileSync(file, 'one\nTWO\n');
 	await repository.refresh();
+	// Off by default.
+	const config = workspace.getConfiguration('jj');
+	await config.update('blame.currentLine', true, vscode.ConfigurationTarget.Global);
+	try {
+		const editor = await window.showTextDocument(Uri.file(file));
+		editor.selections = [new Selection(0, 0, 0, 0)];
+		const first = await waitFor('blame of line 1', () => blame.current?.line === 0 && blame.current.commit.description === 'blame base\n' && blame.current, 10000);
+		const hovers = await commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', editor.document.uri, new vscode.Position(0, 3));
+		const text = hovers.flatMap(h => h.contents).map(c => typeof c === 'string' ? c : (c as vscode.MarkdownString).value).join('\n');
+		assert.match(text, /blame base/);
+		assert.match(text, /\$\(git-commit\)/);
+		assert.match(text, /jj\.blame\.openFileDiff/);
 
-	const editor = await window.showTextDocument(Uri.file(file));
-	editor.selections = [new Selection(0, 0, 0, 0)];
-	const first = await waitFor('blame of line 1', () => blame.current?.line === 0 && blame.current.commit.description === 'blame base\n' && blame.current, 10000);
-	const hovers = await commands.executeCommand<vscode.Hover[]>('vscode.executeHoverProvider', editor.document.uri, new vscode.Position(0, 3));
-	const text = hovers.flatMap(h => h.contents).map(c => typeof c === 'string' ? c : (c as vscode.MarkdownString).value).join('\n');
-	assert.match(text, /blame base/);
-	assert.match(text, /\$\(git-commit\)/);
-	assert.match(text, /jj\.blame\.openFileDiff/);
+		editor.selections = [new Selection(1, 0, 1, 0)];
+		await waitFor('blame of line 2: the working copy', () => blame.current?.line === 1 && blame.current.commit.commitId === repository.workingCopy?.commitId, 10000);
 
-	editor.selections = [new Selection(1, 0, 1, 0)];
-	await waitFor('blame of line 2: the working copy', () => blame.current?.line === 1 && blame.current.commit.commitId === repository.workingCopy?.commitId, 10000);
-
-	// Open Changes from line 1's hover: the file as that change made it, blamed in turn.
-	await blame.openFileDiff({ root: repository.root, commitId: first.commit.commitId, file, line: first.annotation.originalLine });
-	await waitFor('blame inside the jj: document', () => blame.current?.document.uri.scheme === 'jj' && blame.current.commit.commitId === first.commit.commitId, 10000);
-	await commands.executeCommand('workbench.action.closeAllEditors');
+		// Open Changes from line 1's hover: the file as that change made it, blamed in turn.
+		await blame.openFileDiff({ root: repository.root, commitId: first.commit.commitId, file, line: first.annotation.originalLine });
+		await waitFor('blame inside the jj: document', () => blame.current?.document.uri.scheme === 'jj' && blame.current.commit.commitId === first.commit.commitId, 10000);
+		await commands.executeCommand('workbench.action.closeAllEditors');
+	} finally {
+		await config.update('blame.currentLine', undefined, vscode.ConfigurationTarget.Global);
+	}
 });
 
 test('Alt+J B: show changes since a base, from the fork point to the files on disk', async () => {

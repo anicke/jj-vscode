@@ -870,7 +870,8 @@ export class CommandCenter implements Disposable {
 		const binary = isBinary(content);
 		const items = conflict.sides.map((side, i) => ({
 			label: labels?.length === 2 ? l10n.t('Keep "{0}"', labels[i]) : l10n.t('Keep Side {0}', i + 1),
-			description: side === 'absent' ? l10n.t('deletes {0}', name) : binary ? l10n.t('binary file') : undefined,
+			// Which side is the deletion is unknown when the sides are unordered (jj 0.44).
+			description: side === 'absent' && !conflict.unordered ? l10n.t('deletes {0}', name) : binary ? l10n.t('binary file') : undefined,
 			side: i as 0 | 1,
 		}));
 		const pick = await window.showQuickPick(items, {

@@ -342,6 +342,11 @@ export function parseFileChanges(stdout: string): Map<string, JjFileChange[]> {
 export interface JjConflict {
 	path: string;
 	sides: ConflictSide[];
+	/**
+	 * The sides' kinds are known but not which is which: jj without `added_values` in templates
+	 * (0.44), read from `jj resolve --list`.
+	 */
+	unordered?: true;
 }
 
 export type ConflictSide = 'file' | 'symlink' | 'tree' | 'git-submodule' | 'absent';
@@ -350,6 +355,28 @@ const CONFLICTS_TEMPLATE = 'self.conflicted_files().map(|e| ' + record([
 	'json(e.path().display())',
 	'json(e.added_values().map(|v| stringify(if(v, v.file_type(), "absent"))))',
 ]) + ').join("")';
+
+/**
+ * `jj resolve --list` lines (`path    2-sided conflict including 1 deletion`): the number of
+ * sides and their kinds, in no particular order (files first).
+ */
+export function parseResolveList(stdout: string): JjConflict[] {
+	return lines(stdout).flatMap(line => {
+		const m = /^(.*?)\s+(\d+)-sided conflict(?: including (.*))?$/.exec(line);
+		if (!m) {
+			return [];
+		}
+		const including = m[3] ?? '';
+		const others: ConflictSide[] = [
+			...Array<ConflictSide>(Number(/(\d+) deletions?/.exec(including)?.[1] ?? 0)).fill('absent'),
+			...([['symlink', 'symlink'], ['director', 'tree'], ['submodule', 'git-submodule']] as const)
+				.filter(([word]) => including.includes(word)).map(([, side]) => side),
+		];
+		const count = Number(m[2]);
+		const sides = [...Array<ConflictSide>(Math.max(count - others.length, 0)).fill('file'), ...others].slice(0, count);
+		return [{ path: m[1], sides, unordered: true as const }];
+	});
+}
 
 /**
  * How a conflict can be resolved:
@@ -624,6 +651,9 @@ export class Jj {
 	 * `silent`: never prompt (background fetches); credential requests fail immediately.
 	 */
 	gitEnv: (silent?: boolean) => Record<string, string> = () => ({});
+
+	/** False once jj said its templates have no `TreeEntry.added_values` (jj 0.44). */
+	hasAddedValues = true;
 
 	constructor(readonly jjPath: string, readonly version: string, private readonly logger: Logger) { }
 
@@ -928,11 +958,28 @@ export class JjRepository {
 	 * its diff doesn't list.
 	 */
 	async getConflicts(commitId: string): Promise<JjConflict[]> {
-		const out = await this.exec(['log', '--no-graph', '-r', rev(commitId), '-T', CONFLICTS_TEMPLATE], { ignoreWorkingCopy: true });
-		return lines(out).map(l => {
-			const [p, sides] = l.split('\t').map(v => JSON.parse(v));
-			return { path: p, sides };
-		});
+		if (this.jj.hasAddedValues) {
+			try {
+				const out = await this.exec(['log', '--no-graph', '-r', rev(commitId), '-T', CONFLICTS_TEMPLATE], { ignoreWorkingCopy: true });
+				return lines(out).map(l => {
+					const [p, sides] = l.split('\t').map(v => JSON.parse(v));
+					return { path: p, sides };
+				});
+			} catch (err) {
+				if (!(err instanceof JjError && /added_values/.test(err.stderr))) {
+					throw err;
+				}
+				this.jj.hasAddedValues = false;
+			}
+		}
+		try {
+			return parseResolveList(await this.exec(['resolve', '--list', '-r', rev(commitId)], { ignoreWorkingCopy: true }));
+		} catch (err) {
+			if (err instanceof JjError && /no conflicts/i.test(err.stderr)) {
+				return [];
+			}
+			throw err;
+		}
 	}
 
 	/**
