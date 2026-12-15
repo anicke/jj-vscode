@@ -14,6 +14,7 @@
   files no longer fails them all when one can't use the merge editor.
 - **Resolve by Keeping One Side…** in a conflicted file's menu (`jj resolve --tool :ours` /
   `:theirs`).
+- **Line blame** is now off by default; **Alt+J A** / `jj.blame.currentLine` turn it on.
 
 ## 0.3.0
 

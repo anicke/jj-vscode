@@ -88,8 +88,8 @@ The cursor's line ends with who last changed it, when, and the change's descript
 (`jj file annotate`). Hover that text for the full description and links: **Open Changes**
 (this file's diff in that change, at this line), all files of the change, copy its ID, or edit it.
 It works in diff tabs too, so opening a line's change and moving to the left side walks back
-through the line's history. Not shown while a file has unsaved edits. **Alt+J A** (or
-`jj.blame.currentLine`) turns it off.
+through the line's history. Not shown while a file has unsaved edits. It's off by default:
+**Alt+J A** (or `jj.blame.currentLine`) turns it on.
 
 ## Workspaces
 
@@ -213,7 +213,7 @@ repository of the file you're editing. Remap them in *Keyboard Shortcuts*.
 | `jj.gerrit.enabled` | `auto` | Gerrit mode: `auto` (from jj config), `on`, `off`. |
 | `jj.useIntegratedAskPass` | `true` | Ask for git/ssh credentials in VS Code. |
 | `jj.mergeEditor.cliArgs` | `[]` | Extra `code` CLI arguments for the merge editor; use `["--no-sandbox"]` for VS Code installed from a tarball. |
-| `jj.blame.currentLine` | `true` | Show who last changed the cursor's line, after it (hover for details). |
+| `jj.blame.currentLine` | `false` | Show who last changed the cursor's line, after it (hover for details). |
 | `jj.repositoryScanMaxDepth` | `1` | Folder levels below each workspace folder searched for nested repositories (`0` = none). Deeper ones open when you open one of their files. |
 | `jj.repositoryScanIgnoredFolders` | `["node_modules"]` | Folder names skipped by that search (hidden folders always are). |
 | `jj.promptToDisableGitInColocatedRepos` | `true` | Offer to turn off VS Code's Git extension in colocated repos (it would show the same repo as a detached HEAD). The Command Palette has commands for this too. |

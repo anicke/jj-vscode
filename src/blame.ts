@@ -87,7 +87,7 @@ export class BlameController implements Disposable {
 	}
 
 	private get enabled(): boolean {
-		return workspace.getConfiguration('jj').get<boolean>('blame.currentLine', true);
+		return workspace.getConfiguration('jj').get<boolean>('blame.currentLine', false);
 	}
 
 	private async toggle(): Promise<void> {

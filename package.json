@@ -1424,7 +1424,7 @@
 				},
 				"jj.blame.currentLine": {
 					"type": "boolean",
-					"default": true,
+					"default": false,
 					"description": "Show who last changed the cursor's line, when and in which change (jj file annotate), after the line. Hover it for the change and links to its diff. Alt+J A toggles it."
 				}
 			}
