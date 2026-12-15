@@ -6,6 +6,14 @@
   changing the file: a conflicted merge, or a new change on top of a conflicted one (which is
   what *Resolve Conflicts…* creates). Before, these never appeared, so there was nothing to
   click to open the merge editor.
+- Clicking a conflicted file resolves it the way its conflict allows: the merge editor for two
+  text versions; picking a side for a binary file or a delete-vs-modify conflict (named after
+  the changes they come from); editing the conflict markers for three or more sides, which
+  the merge editor can't show; and on disk when a symlink or directory is involved. Before,
+  all of these went to the merge editor, which failed or showed garbage. Selecting several
+  files no longer fails them all when one can't use the merge editor.
+- **Resolve by Keeping One Side…** in a conflicted file's menu (`jj resolve --tool :ours` /
+  `:theirs`).
 
 ## 0.3.0
 

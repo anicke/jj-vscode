@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref, withInheritedConflicts } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref, withInheritedConflicts, conflictKind, conflictSideLabels, ConflictSide } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 import { firstLine, relativeTime } from '../format';
@@ -618,9 +618,9 @@ test('conflicts @ inherits (a new change on a conflicted one, a conflicted merge
 		assert.ok(wc.conflict);
 		const changes = await repo.getChanges(wc.commitId);
 		assert.ok(!changes.some(c => c.path === 'f.txt'), "@'s diff doesn't list the inherited conflict");
-		const conflicted = await repo.getConflictedFiles(wc.commitId);
-		assert.deepEqual(conflicted, ['f.txt']);
-		assert.deepEqual(withInheritedConflicts(changes, conflicted), [{ status: 'modified', path: 'f.txt', source: 'f.txt', conflict: true }]);
+		const conflicts = await repo.getConflicts(wc.commitId);
+		assert.deepEqual(conflicts, [{ path: 'f.txt', sides: ['file', 'file'] }]);
+		assert.deepEqual(withInheritedConflicts(changes, conflicts), [{ status: 'modified', path: 'f.txt', source: 'f.txt', conflict: true }]);
 	}
 
 	const tool = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-tool-')), 'tool.js');
@@ -635,12 +635,96 @@ test('withInheritedConflicts marks listed files conflicted and keeps the rest', 
 		{ status: 'modified' as const, path: 'a', source: 'a', conflict: false },
 		{ status: 'added' as const, path: 'b', source: 'b', conflict: false },
 	];
-	assert.deepEqual(withInheritedConflicts(changes, ['a', 'c']), [
+	const conflicts = ['a', 'c'].map(p => ({ path: p, sides: ['file', 'file'] as ConflictSide[] }));
+	assert.deepEqual(withInheritedConflicts(changes, conflicts), [
 		{ status: 'modified', path: 'a', source: 'a', conflict: true },
 		changes[1],
 		{ status: 'modified', path: 'c', source: 'c', conflict: true },
 	]);
 	assert.equal(withInheritedConflicts(changes, [])[0], changes[0]);
+});
+
+/**
+ * A conflicted merge of changes made on top of a common base: `base` sets up the base, each of
+ * `sides` makes one side. Returns with @ on the merge.
+ */
+async function conflictedMerge(base: (root: string) => void, ...sides: ((root: string) => void)[]) {
+	const r = await makeRepo();
+	base(r.root);
+	await r.repo.commit('base');
+	const baseRef = ref((await r.repo.getLog('description(exact:"base\n")', 1))[0]);
+	const refs: string[] = [];
+	for (const [i, side] of sides.entries()) {
+		await r.repo.new([baseRef]);
+		side(r.root);
+		await r.repo.commit(`side${i + 1}`);
+		refs.push(ref((await r.repo.getLog(`description(exact:"side${i + 1}\n")`, 1))[0]));
+	}
+	await r.repo.new(refs);
+	const wc = await r.repo.getWorkingCopy();
+	assert.ok(wc.conflict);
+	return { ...r, conflicts: await r.repo.getConflicts(wc.commitId) };
+}
+
+test('conflicts: each kind is classified for how it can be resolved', async () => {
+	const text = await conflictedMerge(root => write(root, 'f', 'a\n'), root => write(root, 'f', '1\n'), root => write(root, 'f', '2\n'));
+	assert.deepEqual(text.conflicts, [{ path: 'f', sides: ['file', 'file'] }]);
+	assert.equal(conflictKind(text.conflicts[0], false), 'merge');
+	assert.equal(conflictKind(text.conflicts[0], true), 'pickSide', 'binary');
+	assert.deepEqual(conflictSideLabels(read(text.root, 'f')), ['side1', 'side2']);
+
+	const three = await conflictedMerge(root => write(root, 'f', 'a\n'),
+		root => write(root, 'f', '1\n'), root => write(root, 'f', '2\n'), root => write(root, 'f', '3\n'));
+	assert.deepEqual(three.conflicts[0].sides, ['file', 'file', 'file']);
+	assert.equal(conflictKind(three.conflicts[0], false), 'markers');
+	assert.deepEqual(conflictSideLabels(read(three.root, 'f')), ['side1', 'side2', 'side3']);
+	// Editing the markers away resolves it, which is what 'markers' tells the user to do.
+	write(three.root, 'f', 'resolved\n');
+	assert.ok(!(await three.repo.getWorkingCopy()).conflict);
+
+	const dir = await conflictedMerge(root => write(root, 'x', 'a\n'),
+		root => { fs.rmSync(path.join(root, 'x')); fs.mkdirSync(path.join(root, 'x')); write(root, 'x/y', '1\n'); },
+		root => write(root, 'x', '2\n'));
+	assert.deepEqual(dir.conflicts[0].sides, ['tree', 'file']);
+	assert.equal(conflictKind(dir.conflicts[0], false), 'onDisk');
+});
+
+test('conflicts: keep one side of a deletion conflict or a binary file', async () => {
+	const deletion = async () => conflictedMerge(root => write(root, 'f', 'a\n'), root => write(root, 'f', '1\n'), root => fs.rmSync(path.join(root, 'f')));
+	const keep = await deletion();
+	assert.deepEqual(keep.conflicts[0].sides, ['file', 'absent']);
+	assert.equal(conflictKind(keep.conflicts[0], false), 'pickSide');
+	assert.deepEqual(conflictSideLabels(read(keep.root, 'f')), ['side1', 'side2']);
+	await keep.repo.keepConflictSide('f', 0);
+	assert.ok(!(await keep.repo.getWorkingCopy()).conflict);
+	assert.equal(read(keep.root, 'f'), '1\n');
+
+	const del = await deletion();
+	await del.repo.keepConflictSide('f', 1);
+	assert.ok(!(await del.repo.getWorkingCopy()).conflict);
+	assert.ok(!fs.existsSync(path.join(del.root, 'f')));
+
+	const binary = await conflictedMerge(root => write(root, 'b', 'a\0'), root => write(root, 'b', '1\0'), root => write(root, 'b', '2\0'));
+	await binary.repo.keepConflictSide('b', 1);
+	assert.ok(!(await binary.repo.getWorkingCopy()).conflict);
+	assert.equal(read(binary.root, 'b'), '2\0');
+});
+
+test('conflictSideLabels reads jj diff, snapshot and git marker styles', () => {
+	assert.deepEqual(conflictSideLabels([
+		'<<<<<<< conflict 1 of 2',
+		'%%%%%%% diff from: aaaa 1111 "base"',
+		'\\\\\\\\\\\\\\        to: bbbb 2222 "one"',
+		'-a',
+		'+b',
+		'+++++++ cccc 3333 "two \\"quoted\\""',
+		'c',
+		'>>>>>>> conflict 1 of 2 ends',
+		'<<<<<<< conflict 2 of 2',
+		'+++++++ dddd 4444 "later"',
+	].join('\n')), ['one', 'two \\"quoted\\"']);
+	assert.deepEqual(conflictSideLabels('x\n<<<<<<< aaaa 1111 "one"\na\n||||||| base\n=======\nb\n>>>>>>> bbbb 2222 "two"\n'), ['one', 'two']);
+	assert.equal(conflictSideLabels('no markers\n'), undefined);
 });
 
 // --- Phase 2: line-level changes ------------------------------------------------------------

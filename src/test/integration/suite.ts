@@ -99,7 +99,9 @@ test('resolve a conflict in the merge editor (code --wait --merge, via jj resolv
 	const [cbase] = await jj.getCommits('description(exact:"cbase\n")');
 	const [ctwo] = await jj.getCommits('description(exact:"ctwo\n")');
 	await jj.rebase('source', [ctwo.changeId], 'onto', [cbase.changeId]);
-	await jj.edit(ctwo.changeId);
+	// Resolve the jj way, in a new change on top: @ inherits the conflict without changing the
+	// file, so it is not in @'s diff, yet it must be listed under Conflicts.
+	await jj.new([ctwo.changeId]);
 	await repository.refresh();
 	const conflict = await waitFor('conflict resource', () => model.scmView(repository).conflictsGroup.resourceStates[0] as Resource | undefined);
 

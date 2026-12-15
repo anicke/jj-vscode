@@ -338,11 +338,66 @@ export function parseFileChanges(stdout: string): Map<string, JjFileChange[]> {
 	return byCommit;
 }
 
+/** A conflicted file: what each side of the conflict has at its path, in jj's side order. */
+export interface JjConflict {
+	path: string;
+	sides: ConflictSide[];
+}
+
+export type ConflictSide = 'file' | 'symlink' | 'tree' | 'git-submodule' | 'absent';
+
+const CONFLICTS_TEMPLATE = 'self.conflicted_files().map(|e| ' + record([
+	'json(e.path().display())',
+	'json(e.added_values().map(|v| stringify(if(v, v.file_type(), "absent"))))',
+]) + ').join("")';
+
 /**
- * `changes` plus a conflicted entry for each of `conflicted` (paths) the diff doesn't list, so
+ * How a conflict can be resolved:
+ * - `merge`: two text files, in the 3-way merge editor (jj only hands 2-sided conflicts of
+ *   regular files to a merge tool);
+ * - `pickSide`: two sides that are a binary file or a deletion: keep one of them;
+ * - `markers`: 3 or more sides of files: edit the conflict markers jj wrote into the file;
+ * - `onDisk`: a symlink, directory or submodule is involved, which jj cannot resolve: make the
+ *   path on disk what it should be, and jj records that.
+ */
+export type ConflictKind = 'merge' | 'pickSide' | 'markers' | 'onDisk';
+
+export function conflictKind(conflict: JjConflict, binary: boolean): ConflictKind {
+	if (!conflict.sides.every(s => s === 'file' || s === 'absent')) {
+		return 'onDisk';
+	}
+	if (conflict.sides.length !== 2) {
+		return 'markers';
+	}
+	return conflict.sides.includes('absent') || binary ? 'pickSide' : 'merge';
+}
+
+/**
+ * The side labels of the first conflict in a file jj materialized with conflict markers, in
+ * side order, or undefined if they can't be read. Handles jj's "diff", "snapshot" and "git"
+ * marker styles. A label like `kmqsmwvk 98b8fd9e "two"` becomes its description, `two`.
+ */
+export function conflictSideLabels(text: string): string[] | undefined {
+	const labels: string[] = [];
+	for (const line of text.split(/\r?\n/)) {
+		const m = /^(?:\+{7,} |\\{7,}\s+to: |<{7,} |>{7,} )(.*)$/.exec(line);
+		const end = /^>{7,}/.test(line);
+		if (m && !/^conflict \d+ of \d+( ends)?$/.test(m[1])) {
+			labels.push(/^\S+ \S+ "(.*)"$/.exec(m[1])?.[1] ?? m[1]);
+		}
+		if (end) {
+			break;
+		}
+	}
+	return labels.length > 0 ? labels : undefined;
+}
+
+/**
+ * `changes` plus a conflicted entry for each of `conflicts` the diff doesn't list, so
  * conflicts @ inherits from its parents show up too. Listed paths get their conflict flag set.
  */
-export function withInheritedConflicts(changes: JjFileChange[], conflicted: string[]): JjFileChange[] {
+export function withInheritedConflicts(changes: JjFileChange[], conflicts: readonly JjConflict[]): JjFileChange[] {
+	const conflicted = conflicts.map(c => c.path);
 	const inDiff = new Set(changes.map(c => c.path));
 	const conflictedSet = new Set(conflicted);
 	return [
@@ -872,10 +927,12 @@ export class JjRepository {
 	 * without touching the file (a conflicted merge, or a new change on a conflicted one), which
 	 * its diff doesn't list.
 	 */
-	async getConflictedFiles(commitId: string): Promise<string[]> {
-		const out = await this.exec(['log', '--no-graph', '-r', rev(commitId), '-T',
-			'self.conflicted_files().map(|e| json(e.path().display()) ++ "\\n").join("")'], { ignoreWorkingCopy: true });
-		return lines(out).map(l => JSON.parse(l));
+	async getConflicts(commitId: string): Promise<JjConflict[]> {
+		const out = await this.exec(['log', '--no-graph', '-r', rev(commitId), '-T', CONFLICTS_TEMPLATE], { ignoreWorkingCopy: true });
+		return lines(out).map(l => {
+			const [p, sides] = l.split('\t').map(v => JSON.parse(v));
+			return { path: p, sides };
+		});
 	}
 
 	/**
@@ -1148,6 +1205,14 @@ export class JjRepository {
 			}
 			throw err;
 		}
+	}
+
+	/**
+	 * Resolve a 2-sided conflict in @ by keeping one side as it is (jj's built-in `:ours` /
+	 * `:theirs`). Works for binary files and when one side deletes the file.
+	 */
+	async keepConflictSide(relPath: string, side: 0 | 1): Promise<void> {
+		await this.exec(['resolve', '--tool', side === 0 ? ':ours' : ':theirs', '--', fileset(relPath)]);
 	}
 
 	/**

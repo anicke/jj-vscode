@@ -110,10 +110,20 @@ repository to any point, or click an operation to see what it changed.
 
 ## Conflicts
 
-Click a conflicted file to resolve it in VS Code's 3-way **merge editor**. Close the editor
-without completing the merge and the file stays conflicted. For a conflicted change further down
-the graph, *Resolve Conflicts…* starts a new change on top of it so you can resolve there,
-the usual jj way.
+Click a conflicted file under **Conflicts** to resolve it:
+
+- **Two text versions**: VS Code's 3-way **merge editor** opens. Close it without completing the
+  merge and the file stays conflicted.
+- **A binary file, or one side deleted the file**: pick the side to keep.
+- **Three or more sides** (e.g. a merge of three changes): the file opens with jj's conflict
+  markers. Edit them into the result; jj marks the file resolved once they are gone.
+- **A symlink, directory or submodule** is involved: make the path on disk what it should be;
+  jj records that.
+
+*Resolve by Keeping One Side…* in a file's menu takes one side as it is, for any two-sided
+conflict. Conflicts the working copy inherits (a conflicted merge, or a new change on a
+conflicted one) are listed too. For a conflicted change further down the graph, *Resolve
+Conflicts…* starts a new change on top of it so you can resolve there, the usual jj way.
 
 ## Remotes
 

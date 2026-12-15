@@ -300,9 +300,14 @@
 			},
 			{
 				"command": "jj.resolve",
-				"title": "Resolve in Merge Editor",
+				"title": "Resolve Conflict",
 				"category": "jj",
 				"icon": "$(git-merge)"
+			},
+			{
+				"command": "jj.resolveKeepSide",
+				"title": "Resolve by Keeping One Side…",
+				"category": "jj"
 			},
 			{
 				"command": "jj.change.resolve",
@@ -582,6 +587,10 @@
 					"when": "false"
 				},
 				{
+					"command": "jj.resolveKeepSide",
+					"when": "false"
+				},
+				{
 					"command": "jj.change.resolve",
 					"when": "false"
 				},
@@ -814,6 +823,11 @@
 				{
 					"command": "jj.resolve",
 					"group": "1_open@0",
+					"when": "scmProvider == jj && scmResourceGroup == conflicts"
+				},
+				{
+					"command": "jj.resolveKeepSide",
+					"group": "1_open@1",
 					"when": "scmProvider == jj && scmResourceGroup == conflicts"
 				}
 			],

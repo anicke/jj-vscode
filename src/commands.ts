@@ -5,6 +5,7 @@
  *  extensions/git/src/commands.ts (CommandCenter); the commands themselves are jj-specific.
  *--------------------------------------------------------------------------------------------*/
 
+import * as fs from 'fs';
 import * as path from 'path';
 import { commands, Disposable, env, l10n, LogOutputChannel, Memento, ProgressLocation, QuickPickItem, QuickPickItemKind, SourceControl, Uri, window, workspace } from 'vscode';
 import { ChangeFileNode, ChangeNode, ChangesView } from './changesView';
@@ -15,7 +16,7 @@ import { firstLine, shortId } from './format';
 import { GerritFlow } from './gerritFlow';
 import type { RebaseOp } from './graph/rebase';
 import { GraphView } from './graphView';
-import { baseRev, changePaths, isPullRequestLink, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
+import { baseRev, changePaths, ConflictKind, conflictKind, conflictSideLabels, isPullRequestLink, JjCommit, PushTarget, RebaseMode, RebasePlacement, rebaseArgs, ref } from './jj';
 import { LineChange } from './lineDiff';
 import { Model, pickRepository, setGitEnabled } from './model';
 import { OperationNode } from './operationsView';
@@ -828,9 +829,9 @@ export class CommandCenter implements Disposable {
 	// --- Conflicts ------------------------------------------------------------------------------
 
 	/**
-	 * Resolve a conflicted file in VS Code's 3-way merge editor: `jj resolve` runs
-	 * `code --wait --merge left right base output`, which opens the merge editor in this window
-	 * and returns when the merge is completed (or the editor is closed).
+	 * Resolve conflicted files in @, each the way its conflict allows (see conflictKind): two
+	 * text files in the merge editor, a binary file or a deletion by keeping one side, 3+ sides
+	 * by editing the conflict markers, a symlink or directory on disk.
 	 */
 	@command('jj.resolve')
 	async resolve(resource: Resource, selection?: Resource[]): Promise<void> {
@@ -838,6 +839,88 @@ export class CommandCenter implements Disposable {
 		if (resources.length === 0) {
 			return;
 		}
+		const kinds = new Map(resources.map(r => [r, this.conflictKind(r)]));
+		const merges = resources.filter(r => kinds.get(r) === 'merge');
+		if (merges.length > 0) {
+			await this.resolveInMergeEditor(merges);
+		}
+		for (const r of resources) {
+			switch (kinds.get(r)) {
+				case 'pickSide': await this.keepConflictSide(r); break;
+				case 'markers': await this.resolveWithMarkers(r); break;
+				case 'onDisk': await this.resolveOnDisk(r); break;
+			}
+		}
+	}
+
+	/** Resolve a 2-sided conflict by keeping one side as it is. */
+	@command('jj.resolveKeepSide')
+	async keepConflictSide(resource: Resource): Promise<void> {
+		const conflict = resource.repository.conflicts.get(resource.change.path);
+		if (!conflict) {
+			return;
+		}
+		const kind = this.conflictKind(resource);
+		if (kind === 'markers' || kind === 'onDisk') {
+			return kind === 'markers' ? this.resolveWithMarkers(resource) : this.resolveOnDisk(resource);
+		}
+		const name = path.basename(conflict.path);
+		const content = this.readConflictFile(resource);
+		const labels = conflictSideLabels(content?.toString('utf8') ?? '');
+		const binary = isBinary(content);
+		const items = conflict.sides.map((side, i) => ({
+			label: labels?.length === 2 ? l10n.t('Keep "{0}"', labels[i]) : l10n.t('Keep Side {0}', i + 1),
+			description: side === 'absent' ? l10n.t('deletes {0}', name) : binary ? l10n.t('binary file') : undefined,
+			side: i as 0 | 1,
+		}));
+		const pick = await window.showQuickPick(items, {
+			title: l10n.t('Resolve {0}', name),
+			placeHolder: conflict.sides.includes('absent')
+				? l10n.t('One side changed {0} and the other deleted it. Which do you keep?', name)
+				: l10n.t('Which side of {0} do you keep?', name),
+		});
+		if (pick) {
+			await this.ui.mutate(resource.repository, l10n.t('Resolving {0}…', name), jj => jj.keepConflictSide(conflict.path, pick.side));
+			window.setStatusBarMessage(l10n.t('$(check) Resolved {0}', name), 5000);
+		}
+	}
+
+	private conflictKind(resource: Resource): ConflictKind {
+		const conflict = resource.repository.conflicts.get(resource.change.path);
+		// Not listed (yet): the merge editor, as before; jj reports whatever is wrong.
+		return conflict ? conflictKind(conflict, isBinary(this.readConflictFile(resource))) : 'merge';
+	}
+
+	/** The working-copy file with jj's conflict markers, or undefined if it is not a file. */
+	private readConflictFile(resource: Resource): Buffer | undefined {
+		try {
+			return fs.readFileSync(resource.resourceUri.fsPath);
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** jj can't hand 3+-sided conflicts to a merge tool; it marks the file resolved once its markers are gone. */
+	private async resolveWithMarkers(resource: Resource): Promise<void> {
+		const name = path.basename(resource.change.path);
+		const sides = resource.repository.conflicts.get(resource.change.path)?.sides.length ?? 3;
+		await window.showTextDocument(resource.resourceUri, { preview: false });
+		void window.showInformationMessage(l10n.t('{0} has a {1}-sided conflict, which the merge editor can\'t show. Edit the text between the conflict markers into the result and remove the markers; jj marks the file resolved once they are gone. To delete the file instead, delete it.', name, sides));
+	}
+
+	/** A symlink, directory or submodule is involved: jj resolves to whatever is on disk. */
+	private async resolveOnDisk(resource: Resource): Promise<void> {
+		const name = path.basename(resource.change.path);
+		await commands.executeCommand('revealInExplorer', resource.resourceUri);
+		void window.showInformationMessage(l10n.t('{0} has a conflict involving a symlink, directory or submodule, which jj can\'t merge. Make {0} on disk what it should be (replace it, or delete it); jj records that as the resolution.', name));
+	}
+
+	/**
+	 * Resolve conflicted files in VS Code's 3-way merge editor: `jj resolve` runs
+	 * `code --wait --merge left right base output`, which opens the merge editor in this window
+	 * and returns when the merge is completed (or the editor is closed).
+	 */
+	private async resolveInMergeEditor(resources: Resource[]): Promise<void> {
 		const repository = resources[0].repository;
 		const { program, args } = mergeCli(this.userDataDir, workspace.getConfiguration('jj').get<string[]>('mergeEditor.cliArgs', []));
 
@@ -974,6 +1057,11 @@ async function openDiff({ left, right }: { left: Uri | undefined; right: Uri | u
 	} else {
 		await commands.executeCommand('vscode.open', left ?? right);
 	}
+}
+
+/** Git's heuristic: a NUL byte in the first 8000 bytes. */
+function isBinary(content: Buffer | undefined): boolean {
+	return !!content && content.subarray(0, 8000).includes(0);
 }
 
 function paths(resources: Resource[]): string[] {
