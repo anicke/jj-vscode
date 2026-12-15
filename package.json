@@ -2,7 +2,7 @@
 	"name": "jj-vscode",
 	"displayName": "Jujutsu (jj) Source Control",
 	"description": "Source control support for the Jujutsu (jj) version control system.",
-	"version": "0.3.0",
+	"version": "0.4.0",
 	"publisher": "anicke",
 	"license": "MIT",
 	"icon": "images/icon.png",

@@ -1,7 +1,11 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
+- **Graph hover**: hovering a change in the jj Changes graph shows a card like VS Code's hovers
+  instead of a plain tooltip: change and commit ids, working copy / immutable / empty /
+  conflict / divergent / merge tags, the whole description, bookmarks, and the author with
+  email and time. Move into it to select and copy text.
 - **Conflicts**: the Conflicts group now also lists conflicts the working copy inherits without
   changing the file: a conflicted merge, or a new change on top of a conflicted one (which is
   what *Resolve Conflicts…* creates). Before, these never appeared, so there was nothing to
