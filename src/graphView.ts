@@ -189,7 +189,9 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 		parents: c.parents,
 		elidedParents: c.elidedParents,
 		description: firstLine(c.description),
+		body: descriptionBody(c.description),
 		author: c.author.name,
+		authorEmail: c.author.email,
 		timestamp: c.author.timestamp,
 		bookmarks: c.bookmarkLabels,
 		remoteBookmarks: remoteBookmarksElsewhere(c),
@@ -201,4 +203,11 @@ function toGraphCommit(c: JjCommit): GraphCommit {
 		root: c.root,
 		gerritChangeId: c.gerritChangeId,
 	};
+}
+
+/** A description without its first non-blank line, trimmed. */
+function descriptionBody(text: string): string {
+	const lines = text.split('\n');
+	const first = lines.findIndex(l => l.trim());
+	return first < 0 ? '' : lines.slice(first + 1).join('\n').trim();
 }

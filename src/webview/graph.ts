@@ -13,7 +13,7 @@
 import css from './graph.css';
 import { COLORS, GraphLayout, GraphRow, layout } from '../graph/layout';
 import { previewRebase, RebaseMode, RebaseOp, RebasePlacement } from '../graph/rebase';
-import { fromNow, shortId } from '../format';
+import { fromNow, relativeTime, shortId } from '../format';
 import { FromWebview, GraphCommit, GraphFile, rebaseCommand, ToWebview } from '../graph/protocol';
 import { statusLetter } from '../status';
 
@@ -48,7 +48,8 @@ let state: State = {
 const rowsEl = el('div', { id: 'rows', tabindex: '0' });
 const dropLabel = el('div', { id: 'drop-label' });
 const previewEl = el('div', { id: 'preview' });
-document.body.append(rowsEl, dropLabel, previewEl);
+const hoverEl = el('div', { id: 'hover' });
+document.body.append(rowsEl, dropLabel, previewEl, hoverEl);
 
 window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 	const msg = e.data;
@@ -71,6 +72,7 @@ window.addEventListener('message', (e: MessageEvent<ToWebview>) => {
 			focused: follow(state.focused),
 			anchor: follow(state.anchor),
 		};
+		hideHover();
 		render(new Set(msg.highlight));
 		for (const id of state.expanded) {
 			if (!state.files.has(id)) {
@@ -156,12 +158,6 @@ function changeRow(commit: GraphCommit, row: GraphRow, width: number, highlight:
 	if (!commit.root) {
 		div.append(el('span', { class: 'meta' }, fromNow(commit.timestamp)));
 	}
-	div.title = [
-		`${commit.changeId.slice(0, 12)} ${shortId(commit.id)}${commit.wc ? '  (@)' : ''}${commit.immutable ? '  immutable' : ''}`,
-		`${commit.author} · ${new Date(commit.timestamp).toLocaleString()}`,
-		...(commit.root ? [] : [`Change-Id: ${commit.gerritChangeId}`]),
-		commit.description || '(no description set)',
-	].join('\n');
 	return div;
 }
 
@@ -337,6 +333,143 @@ rowsEl.addEventListener('keydown', e => {
 	e.preventDefault();
 });
 
+// --- Hover ----------------------------------------------------------------------------------
+
+/*
+ * A card like VS Code's hover widget, after a short delay over a change row. The pointer can move
+ * into it (to select and copy text); it goes away on leaving both, scrolling, typing or dragging.
+ */
+const HOVER_DELAY = 500;
+/** Between rows while a card is up: short, so crossing a row on the way into the card keeps it. */
+const HOVER_SWAP = 120;
+const HOVER_GRACE = 150;
+let showTimer: ReturnType<typeof setTimeout> | undefined;
+let hideTimer: ReturnType<typeof setTimeout> | undefined;
+/** The row a card is shown or pending for, and the one shown. */
+let hoverTarget: string | undefined;
+let hoverShown: string | undefined;
+let lastPointer = { x: 0, y: 0 };
+
+rowsEl.addEventListener('mouseover', e => {
+	const row = rowOf(e);
+	if (!row || dragSources.length > 0) {
+		scheduleHide();
+		return;
+	}
+	clearTimeout(hideTimer);
+	if (row.dataset.id !== hoverTarget) {
+		scheduleShow(row);
+	}
+});
+rowsEl.addEventListener('mousemove', e => { lastPointer = { x: e.clientX, y: e.clientY }; });
+rowsEl.addEventListener('mouseleave', () => scheduleHide());
+rowsEl.addEventListener('mousedown', () => hideHover());
+hoverEl.addEventListener('mouseenter', () => {
+	clearTimeout(hideTimer);
+	clearTimeout(showTimer);
+	hoverTarget = hoverShown;
+});
+hoverEl.addEventListener('mouseleave', () => scheduleHide());
+window.addEventListener('scroll', e => { if (!hoverEl.contains(e.target as Node)) { hideHover(); } }, true);
+window.addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'c') { hideHover(); } });
+window.addEventListener('blur', () => hideHover());
+
+function scheduleShow(row: HTMLElement): void {
+	clearTimeout(showTimer);
+	hoverTarget = row.dataset.id;
+	showTimer = setTimeout(() => {
+		const commit = state.byId.get(row.dataset.id!);
+		if (commit && row.isConnected) {
+			showHover(commit, row);
+		}
+	}, hoverShown ? HOVER_SWAP : HOVER_DELAY);
+}
+
+function scheduleHide(): void {
+	clearTimeout(showTimer);
+	hoverTarget = undefined;
+	clearTimeout(hideTimer);
+	if (hoverShown) {
+		hideTimer = setTimeout(hideHover, HOVER_GRACE);
+	}
+}
+
+function hideHover(): void {
+	clearTimeout(showTimer);
+	clearTimeout(hideTimer);
+	hoverTarget = hoverShown = undefined;
+	hoverEl.style.display = 'none';
+}
+
+function showHover(commit: GraphCommit, row: HTMLElement): void {
+	hoverShown = commit.id;
+	hoverEl.replaceChildren(...hoverContent(commit));
+	hoverEl.scrollTop = 0;
+	hoverEl.style.display = 'block';
+	// Below the row, from the pointer; above it when it would not fit.
+	const r = row.getBoundingClientRect();
+	const card = hoverEl.getBoundingClientRect();
+	const left = Math.max(4, Math.min(lastPointer.x - 12, window.innerWidth - card.width - 4));
+	const below = r.bottom;
+	const top = below + card.height <= window.innerHeight - 4 || r.top < window.innerHeight / 2
+		? below : Math.max(4, r.top - card.height);
+	hoverEl.style.left = `${left}px`;
+	hoverEl.style.top = `${top}px`;
+}
+
+function hoverContent(commit: GraphCommit): HTMLElement[] {
+	const head = el('div', { class: 'head' });
+	const id = el('span', { class: 'id' });
+	id.append(el('b', {}, commit.changeIdPrefix), el('span', {}, commit.changeId.slice(commit.changeIdPrefix.length, 12)));
+	head.append(id, el('span', { class: 'commit', title: 'Commit id' }, shortId(commit.id)));
+	const tags: [string, string, boolean][] = [
+		['@ working copy', 'tag wc', commit.wc],
+		['immutable', 'tag', commit.immutable],
+		['empty', 'tag', commit.empty && !commit.root],
+		['conflict', 'tag warn', commit.conflict],
+		['divergent', 'tag warn', commit.divergent],
+		['merge', 'tag', commit.parents.length + commit.elidedParents.length > 1],
+	];
+	for (const [label, cls, on] of tags) {
+		if (on) {
+			head.append(el('span', { class: cls }, label));
+		}
+	}
+
+	const parts = [head];
+	if (commit.root) {
+		parts.push(el('div', { class: 'subject none' }, 'The root commit'));
+		return parts;
+	}
+	parts.push(el('div', { class: 'subject' + (commit.description ? '' : ' none') }, commit.description || '(no description set)'));
+	if (commit.body) {
+		parts.push(el('div', { class: 'body' }, commit.body));
+	}
+
+	const refs = [...commit.bookmarks.map(b => el('span', { class: b.endsWith('??') ? 'pill warn' : 'pill' }, b)),
+		...commit.remoteBookmarks.map(b => el('span', { class: 'pill remote' }, b))];
+	if (refs.length) {
+		const line = el('div', { class: 'refs' });
+		line.append(...refs);
+		parts.push(line);
+	}
+
+	const meta = el('div', { class: 'meta' });
+	const who = el('span', { class: 'author' }, commit.author || '(no name)');
+	if (commit.authorEmail) {
+		who.append(el('span', { class: 'email' }, ` <${commit.authorEmail}>`));
+	}
+	const when = new Date(commit.timestamp);
+	meta.append(who, el('span', { class: 'sep' }, ' · '),
+		el('span', { title: when.toLocaleString() }, `${relativeTime(commit.timestamp, navigator.language)} (${when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })})`));
+	parts.push(meta);
+	// The Change-Id trailer is in the body already when jj wrote one.
+	if (commit.gerritChangeId && !commit.body.includes(commit.gerritChangeId)) {
+		parts.push(el('div', { class: 'meta mono' }, `Change-Id: ${commit.gerritChangeId}`));
+	}
+	return parts;
+}
+
 // --- Drag and drop --------------------------------------------------------------------------
 
 let dragSources: string[] = [];
@@ -355,6 +488,7 @@ rowsEl.addEventListener('dragstart', e => {
 	}
 	e.dataTransfer!.effectAllowed = 'move';
 	e.dataTransfer!.setData('application/vnd.jj.changes', dragSources.join(','));
+	hideHover();
 	for (const s of dragSources) {
 		rowsEl.querySelector(`[data-id="${s}"]`)?.classList.add('dragging');
 	}

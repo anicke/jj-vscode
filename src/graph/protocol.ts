@@ -16,8 +16,12 @@ export interface GraphCommit {
 	parents: string[];
 	/** Shown ancestors reached through commits outside the graph (drawn dashed). */
 	elidedParents: string[];
+	/** First line of the description. */
 	description: string;
+	/** The rest of the description, trimmed (for the hover). */
+	body: string;
 	author: string;
+	authorEmail: string;
 	timestamp: string;
 	bookmarks: string[];
 	/** Remote bookmarks whose local bookmark is elsewhere or absent (`name@remote`). */

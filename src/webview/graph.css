@@ -134,3 +134,56 @@ svg path, svg line { fill: none; stroke-width: 1.6; }
 svg .stub { stroke-dasharray: 2 2; }
 /* An edge through revisions outside the graph (jj log's "(elided revisions)"). */
 svg .elided { stroke-dasharray: 4 3; }
+
+/* Hover card over a change, styled like VS Code's hover widget. */
+#hover {
+	position: fixed;
+	z-index: 20;
+	display: none;
+	box-sizing: border-box;
+	max-width: min(520px, calc(100vw - 8px));
+	min-width: 220px;
+	padding: 6px 10px 8px;
+	border-radius: 3px;
+	background: var(--vscode-editorHoverWidget-background);
+	color: var(--vscode-editorHoverWidget-foreground);
+	border: 1px solid var(--vscode-editorHoverWidget-border);
+	box-shadow: 0 2px 8px var(--vscode-widget-shadow);
+	user-select: text;
+	cursor: auto;
+	line-height: 1.4;
+}
+#hover .head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 4px; }
+#hover .id, #hover .commit, #hover .mono { font-family: var(--vscode-editor-font-family); }
+#hover .id b { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); font-weight: 600; }
+#hover .id span, #hover .commit { color: var(--vscode-descriptionForeground); }
+#hover .tag {
+	padding: 0 5px;
+	border-radius: 3px;
+	font-size: 0.85em;
+	line-height: 16px;
+	border: 1px solid var(--vscode-editorHoverWidget-border);
+	color: var(--vscode-descriptionForeground);
+}
+#hover .tag.wc { border-color: var(--vscode-focusBorder); color: var(--vscode-editorHoverWidget-foreground); }
+#hover .tag.warn { border-color: var(--vscode-charts-red); color: var(--vscode-charts-red); }
+#hover .subject { font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+#hover .subject.none { font-weight: normal; font-style: italic; opacity: 0.7; }
+#hover .body {
+	margin-top: 4px;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	max-height: 14em;
+	overflow-y: auto;
+}
+#hover .refs { display: flex; flex-wrap: wrap; gap: 4px 0; margin-top: 6px; }
+#hover .meta {
+	margin-top: 6px;
+	padding-top: 6px;
+	border-top: 1px solid var(--vscode-editorHoverWidget-border);
+	color: var(--vscode-descriptionForeground);
+	font-size: 0.9em;
+}
+#hover .meta + .meta { margin-top: 2px; padding-top: 0; border-top: none; }
+#hover .author { color: var(--vscode-editorHoverWidget-foreground); }
+#hover .email { color: var(--vscode-descriptionForeground); }
