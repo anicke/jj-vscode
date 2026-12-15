@@ -338,6 +338,19 @@ export function parseFileChanges(stdout: string): Map<string, JjFileChange[]> {
 	return byCommit;
 }
 
+/**
+ * `changes` plus a conflicted entry for each of `conflicted` (paths) the diff doesn't list, so
+ * conflicts @ inherits from its parents show up too. Listed paths get their conflict flag set.
+ */
+export function withInheritedConflicts(changes: JjFileChange[], conflicted: string[]): JjFileChange[] {
+	const inDiff = new Set(changes.map(c => c.path));
+	const conflictedSet = new Set(conflicted);
+	return [
+		...changes.map(c => conflictedSet.has(c.path) && !c.conflict ? { ...c, conflict: true } : c),
+		...conflicted.filter(p => !inDiff.has(p)).map(p => ({ status: 'modified' as const, path: p, source: p, conflict: true })),
+	];
+}
+
 export function parseOperations(stdout: string): JjOperation[] {
 	return lines(stdout).map(line => {
 		const op = JSON.parse(line);
@@ -852,6 +865,17 @@ export class JjRepository {
 		const entries = await Promise.all(commitIds.map(async id =>
 			[id, await this.changesCache.get(id, async () => (await (batch ?? query([id]))).get(id) ?? [])] as const));
 		return new Map(entries);
+	}
+
+	/**
+	 * Every conflicted file in `commitId`'s tree, including conflicts it inherits from its parents
+	 * without touching the file (a conflicted merge, or a new change on a conflicted one), which
+	 * its diff doesn't list.
+	 */
+	async getConflictedFiles(commitId: string): Promise<string[]> {
+		const out = await this.exec(['log', '--no-graph', '-r', rev(commitId), '-T',
+			'self.conflicted_files().map(|e| json(e.path().display()) ++ "\\n").join("")'], { ignoreWorkingCopy: true });
+		return lines(out).map(l => JSON.parse(l));
 	}
 
 	/**

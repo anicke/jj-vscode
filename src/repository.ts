@@ -14,7 +14,7 @@ import { Disposable, Event, EventEmitter, FileSystemWatcher, l10n, LogOutputChan
 import { debounce, throttle } from './decorators';
 import { AutoFetcher } from './autofetch';
 import { ChangeLog } from './changeLog';
-import { FetchOptions, GerritConfig, isStaleWorkingCopy, JjCommit, JjFileChange, JjOperation, JjRepository, JjWorkspace, resolveRevision, SyncStatus } from './jj';
+import { FetchOptions, GerritConfig, isStaleWorkingCopy, JjCommit, JjFileChange, JjOperation, JjRepository, JjWorkspace, resolveRevision, SyncStatus, withInheritedConflicts } from './jj';
 import { anyEvent, dispose, filterEvent } from './util';
 import { computeUndoState, UndoState } from './undoStack';
 
@@ -231,6 +231,7 @@ export class Repository implements Disposable {
 			}
 			const parent = parents.length === 1 && !parents[0].immutable ? parents[0] : undefined;
 			const changesOf = await this.jj.getChangesOf([workingCopy.commitId, ...(parent ? [parent.commitId] : [])]);
+			const conflicted = workingCopy.conflict ? await this.jj.getConflictedFiles(workingCopy.commitId) : [];
 			const operations = await this.jj.getOperations(Math.max(config.get<number>('operations.limit', 100), 1));
 			const log = await this.jj.getLog(config.get<string>('log.revset') || undefined, Math.max(config.get<number>('log.limit', 200), 1));
 			const gerrit = await this.jj.getGerritConfig().catch(() => ({}));
@@ -239,7 +240,7 @@ export class Repository implements Disposable {
 
 			this._workingCopy = workingCopy;
 			this._parents = parents;
-			this._changes = changesOf.get(workingCopy.commitId)!;
+			this._changes = withInheritedConflicts(changesOf.get(workingCopy.commitId)!, conflicted);
 			this._parentChanges = parent ? changesOf.get(parent.commitId)! : [];
 			this._changedFiles = new Map(this._changes.map(c => [path.join(this.root, c.path), c]));
 			this._operations = operations;

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **Conflicts**: the Conflicts group now also lists conflicts the working copy inherits without
+  changing the file: a conflicted merge, or a new change on top of a conflicted one (which is
+  what *Resolve Conflicts…* creates). Before, these never appeared, so there was nothing to
+  click to open the merge editor.
+
 ## 0.3.0
 
 - **Bookmarks**: **Alt+J M** advances the bookmark behind your work to it (`jj commit` leaves it

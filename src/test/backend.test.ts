@@ -10,7 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import * as http from 'node:http';
-import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref } from '../jj';
+import { BookmarkBackwardsError, changeIdFromTrailers, changePaths, isPullRequestLink, isStaleWorkingCopy, GERRIT_COMMIT_TRAILERS, gerritUploadArgs, Jj, JjRepository, Logger, parsePushOutput, rebaseArgs, ref, withInheritedConflicts } from '../jj';
 import { applyPlan, computeUndoState, isBackgroundOperation, operationLabel } from '../undoStack';
 import { computeLineChanges } from '../lineDiff';
 import { firstLine, relativeTime } from '../format';
@@ -596,6 +596,51 @@ test('resolveWith: external merge program resolves, or leaves the conflict when 
 	const wc = await repo.getWorkingCopy();
 	assert.ok(!wc.conflict);
 	assert.equal(read(root, 'f.txt'), 'merged\n');
+});
+
+test('conflicts @ inherits (a new change on a conflicted one, a conflicted merge) are listed and resolvable', async () => {
+	const { root, repo } = await makeRepo();
+	write(root, 'f.txt', 'base\n');
+	write(root, 'g.txt', 'g\n');
+	await repo.commit('base');
+	write(root, 'f.txt', 'one\n');
+	await repo.commit('one');
+	const byDescription = async (d: string) => (await repo.getLog('mutable()', 50)).find(c => c.description === d + '\n')!;
+	await repo.new([ref(await byDescription('base'))]);
+	write(root, 'f.txt', 'two\n');
+	await repo.commit('two');
+	const one = await byDescription('one');
+	const two = await byDescription('two');
+
+	for (const parents of [[ref(one), ref(two)], undefined]) {
+		await repo.new(parents); // a conflicted merge, then an empty change on top of it
+		const wc = await repo.getWorkingCopy();
+		assert.ok(wc.conflict);
+		const changes = await repo.getChanges(wc.commitId);
+		assert.ok(!changes.some(c => c.path === 'f.txt'), "@'s diff doesn't list the inherited conflict");
+		const conflicted = await repo.getConflictedFiles(wc.commitId);
+		assert.deepEqual(conflicted, ['f.txt']);
+		assert.deepEqual(withInheritedConflicts(changes, conflicted), [{ status: 'modified', path: 'f.txt', source: 'f.txt', conflict: true }]);
+	}
+
+	const tool = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'jj-vscode-tool-')), 'tool.js');
+	fs.writeFileSync(tool, `require('fs').writeFileSync(process.argv[5], 'merged\\n');`);
+	assert.equal(await repo.resolveWith(process.execPath, [tool], ['f.txt']), true);
+	assert.ok(!(await repo.getWorkingCopy()).conflict);
+	assert.equal(read(root, 'f.txt'), 'merged\n');
+});
+
+test('withInheritedConflicts marks listed files conflicted and keeps the rest', () => {
+	const changes = [
+		{ status: 'modified' as const, path: 'a', source: 'a', conflict: false },
+		{ status: 'added' as const, path: 'b', source: 'b', conflict: false },
+	];
+	assert.deepEqual(withInheritedConflicts(changes, ['a', 'c']), [
+		{ status: 'modified', path: 'a', source: 'a', conflict: true },
+		changes[1],
+		{ status: 'modified', path: 'c', source: 'c', conflict: true },
+	]);
+	assert.equal(withInheritedConflicts(changes, [])[0], changes[0]);
 });
 
 // --- Phase 2: line-level changes ------------------------------------------------------------
