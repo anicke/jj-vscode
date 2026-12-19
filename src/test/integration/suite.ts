@@ -12,6 +12,7 @@ import * as vscode from 'vscode';
 import { commands, extensions, Range, Selection, Uri, window, workspace, WorkspaceEdit } from 'vscode';
 import type { TestApi } from '../../main';
 import { ChangeNode } from '../../changesView';
+import { OperationNode } from '../../operationsView';
 import { Resource } from '../../scmView';
 import { fromJjUri, toJjUri } from '../../uri';
 
@@ -848,6 +849,171 @@ test('nested repositories: found by the folder scan and from opened files; the o
 	} finally {
 		await config.update('repositoryScanMaxDepth', undefined, vscode.ConfigurationTarget.Global);
 		await commands.executeCommand('workbench.action.closeAllEditors');
+	}
+});
+
+/**
+ * Answers `window` dialogs while `fn` runs: each stub replaces that function (e.g. a modal
+ * confirmation's showWarningMessage), and the originals are restored afterwards.
+ */
+async function withDialogs<T>(stubs: Partial<Record<'showQuickPick' | 'showInputBox' | 'showWarningMessage' | 'showInformationMessage', (...args: any[]) => Promise<unknown>>>, fn: () => Promise<T>): Promise<T> {
+	const w = window as unknown as Record<string, unknown>;
+	const originals = Object.fromEntries(Object.keys(stubs).map(k => [k, w[k]]));
+	Object.assign(w, stubs);
+	try {
+		return await fn();
+	} finally {
+		Object.assign(w, originals);
+	}
+}
+
+/** Confirms a modal (Ui.confirm) by choosing its action, or declines it. */
+const confirmWith = (accept: boolean) => async (_message: string, ...rest: unknown[]) =>
+	accept ? rest.find(r => typeof r === 'string') : undefined;
+
+test('SCM files, several selected: move to parent and back, open, discard (declined, then confirmed)', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	const view = model.scmView(repository);
+	const files = ['scm-a.txt', 'scm-b.txt'].map(f => path.join(repository.root, f));
+	await jj.new();
+	await jj.commit('scm base');
+	files.forEach(f => fs.writeFileSync(f, `${path.basename(f)}\n`));
+	await repository.refresh();
+	const inGroup = (group: vscode.SourceControlResourceGroup) => files.map(f => group.resourceStates.find(r => r.resourceUri.fsPath === f) as Resource | undefined);
+	const both = (group: vscode.SourceControlResourceGroup) => waitFor(`both files in ${group.label}`, () => { const rs = inGroup(group); return rs.every(r => r) && rs as Resource[]; });
+	const neither = (group: vscode.SourceControlResourceGroup) => waitFor(`neither file in ${group.label}`, () => inGroup(group).every(r => !r));
+	const changed = async (rev: string) => (await jj.getChanges((await jj.getCommits(rev))[0].commitId)).map(c => path.join(repository.root, c.path)).sort();
+
+	// VS Code passes a multi-selection as one argument per resource.
+	await withDialogs({ showInformationMessage: async () => undefined }, async () => {
+		await commands.executeCommand('jj.squash', ...await both(view.workingCopyGroup));
+		await neither(view.workingCopyGroup);
+		assert.deepEqual(await changed('@-'), files);
+
+		await commands.executeCommand('jj.unsquash', ...await both(view.parentGroup));
+		await neither(view.parentGroup);
+		assert.deepEqual(await changed('@'), files);
+	});
+
+	await commands.executeCommand('workbench.action.closeAllEditors');
+	await commands.executeCommand('jj.openFile', ...await both(view.workingCopyGroup));
+	await waitFor('both files open', () => files.every(f => window.tabGroups.all.flatMap(g => g.tabs).some(t => t.input instanceof vscode.TabInputText && t.input.uri.fsPath === f)));
+	await commands.executeCommand('workbench.action.closeAllEditors');
+
+	await withDialogs({ showWarningMessage: confirmWith(false) }, async () => commands.executeCommand('jj.restore', ...await both(view.workingCopyGroup)));
+	assert.ok(files.every(f => fs.existsSync(f)), 'declining keeps the files');
+	await withDialogs({ showWarningMessage: confirmWith(true), showInformationMessage: async () => undefined },
+		async () => commands.executeCommand('jj.restore', ...await both(view.workingCopyGroup)));
+	await neither(view.workingCopyGroup);
+	assert.ok(files.every(f => !fs.existsSync(f)), 'discarding added files removes them');
+});
+
+test('change commands from the Changes view: rebase, squash into parent, abandon, edit, set and delete a bookmark', async ({ model, changesView }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	await jj.new();
+	for (const name of ['x1', 'x2', 'x3', 'x4']) {
+		fs.writeFileSync(path.join(repository.root, `${name}.txt`), `${name}\n`);
+		await jj.commit(name);
+	}
+	await repository.refresh();
+	const node = async (description: string) => {
+		// The view lists repositories first once there are several (see the nested repositories test).
+		const found = (await changesView.getChildren(repository) as ChangeNode[]).find(n => n.commit.description === `${description}\n`);
+		assert.ok(found, `${description} is listed`);
+		return found;
+	};
+	const commit = async (description: string) => (await jj.getCommits(`description(exact:"${description}\n")`))[0];
+	const parentOf = async (description: string) => (await jj.getCommits(`parents(${(await commit(description)).commitId})`)).map(c => c.description.trim());
+	const quiet = { showInformationMessage: async () => undefined };
+
+	// Rebase x4 onto x1: pick the destination, then "Move only".
+	type RebasePick = vscode.QuickPickItem & { commit?: { description: string }; mode?: string; placement?: string };
+	await withDialogs({ ...quiet, showQuickPick: async (items: RebasePick[]) =>
+		items.find(i => i.commit?.description === 'x1\n') ?? items.find(i => i.mode === 'revision' && i.placement === 'onto') },
+	async () => commands.executeCommand('jj.change.rebase', await node('x4')));
+	assert.deepEqual(await parentOf('x4'), ['x1']);
+	assert.deepEqual(await parentOf('x3'), ['x2'], 'x3 stays where it was');
+
+	// Squash x3 into x2: one change with both files and both descriptions.
+	await withDialogs(quiet, async () => commands.executeCommand('jj.change.squash', await node('x3')));
+	const squashed = await commit('x2\n\nx3');
+	assert.ok(squashed, 'descriptions combined');
+	assert.deepEqual((await jj.getChanges(squashed.commitId)).map(c => c.path).sort(), ['x2.txt', 'x3.txt']);
+	assert.equal(await commit('x3'), undefined);
+
+	// Abandon x4: declined, then confirmed.
+	await withDialogs({ showWarningMessage: confirmWith(false) }, async () => commands.executeCommand('jj.change.abandon', await node('x4')));
+	assert.ok(await commit('x4'), 'declining keeps it');
+	await withDialogs({ ...quiet, showWarningMessage: confirmWith(true) }, async () => commands.executeCommand('jj.change.abandon', await node('x4')));
+	await repository.refresh();
+	assert.equal(await commit('x4'), undefined);
+
+	// Set a new bookmark on x1, then delete it (declined, then confirmed).
+	await withDialogs({ ...quiet, showQuickPick: async (items: vscode.QuickPickItem[]) => items[0], showInputBox: async () => 'it-bookmark' },
+		async () => commands.executeCommand('jj.change.setBookmark', await node('x1')));
+	await repository.refresh();
+	assert.deepEqual((await commit('x1')).bookmarks, ['it-bookmark']);
+	await withDialogs({ showWarningMessage: confirmWith(false) }, async () => commands.executeCommand('jj.change.deleteBookmark', await node('x1')));
+	assert.deepEqual((await commit('x1')).bookmarks, ['it-bookmark'], 'declining keeps it');
+	await withDialogs({ ...quiet, showWarningMessage: confirmWith(true) }, async () => commands.executeCommand('jj.change.deleteBookmark', await node('x1')));
+	await repository.refresh();
+	assert.deepEqual((await commit('x1')).bookmarks, []);
+
+	// Edit x1: it becomes @, its files on disk.
+	await commands.executeCommand('jj.change.edit', await node('x1'));
+	await waitFor('@ is x1', () => repository.workingCopy?.description === 'x1\n');
+	assert.ok(fs.existsSync(path.join(repository.root, 'x1.txt')) && !fs.existsSync(path.join(repository.root, 'x2.txt')));
+	await jj.new();
+	await repository.refresh();
+});
+
+test('operations view: undo one operation, and restore to an earlier one', async ({ model }) => {
+	const repository = model.repositories[0];
+	const jj = repository.jj;
+	await jj.new();
+	await repository.refresh();
+	const description = async () => (await jj.getCommits('@'))[0].description;
+	const latest = () => new OperationNode(repository, repository.operations.find(o => !o.isSnapshot)!);
+
+	await jj.describe('@', 'first');
+	await repository.refresh();
+	const afterFirst = latest();
+	await jj.describe('@', 'second');
+	await repository.refresh();
+
+	// Undo the latest operation alone: declined, then confirmed.
+	await withDialogs({ showWarningMessage: confirmWith(false) }, async () => commands.executeCommand('jj.op.revert', latest()));
+	assert.equal(await description(), 'second\n');
+	await withDialogs({ showWarningMessage: confirmWith(true) }, async () => commands.executeCommand('jj.op.revert', latest()));
+	assert.equal(await description(), 'first\n');
+
+	await jj.describe('@', 'third');
+	await repository.refresh();
+	await withDialogs({ showWarningMessage: confirmWith(true) }, async () => commands.executeCommand('jj.op.restore', afterFirst));
+	assert.equal(await description(), 'first\n');
+	await waitFor('the view follows', () => repository.workingCopy?.description === 'first\n');
+});
+
+test('workspaces: add one through its prompts, then forget it', async ({ model }) => {
+	const repository = model.repositories[0];
+	const folder = `${repository.root}-added`;
+	const names = () => repository.workspaces.map(w => w.name).sort();
+	const answers = ['added', folder];
+	try {
+		await withDialogs({ showInputBox: async () => answers.shift(), showInformationMessage: async () => undefined },
+			async () => commands.executeCommand('jj.workspace.add', model.scmView(repository).sourceControl));
+		assert.ok(fs.existsSync(path.join(folder, '.jj')), 'the new workspace folder');
+		await repository.refresh();
+		await waitFor('two workspaces', () => names().join() === 'added,default');
+
+		await withDialogs({ showQuickPick: async (items: vscode.QuickPickItem[]) => items.find(i => i.label === 'added'), showWarningMessage: confirmWith(true), showInformationMessage: async () => undefined },
+			async () => commands.executeCommand('jj.workspace.forget', model.scmView(repository).sourceControl));
+		await waitFor('one workspace', () => names().join() === 'default');
+		assert.ok(fs.existsSync(folder), 'its folder stays on disk');
+	} finally {
+		fs.rmSync(folder, { recursive: true, force: true });
 	}
 });
 
