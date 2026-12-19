@@ -85,46 +85,57 @@ test('describe from the SCM input box', async ({ model }) => {
 	await waitFor('description', () => repository.workingCopy?.description === 'hello from vscode\n');
 });
 
-test('resolve a conflict in the merge editor (code --wait --merge, via jj resolve)', async ({ model, userDataDir }) => {
+test('resolve conflicts in the merge editor (code --wait --merge, via jj resolve), several selected', async ({ model, userDataDir }) => {
 	// The `code` CLI must reach *this* test instance, never the developer's own VS Code.
 	assert.equal(userDataDir, process.env.JJ_VSCODE_TEST_USER_DATA_DIR, `derived user data dir is the test instance (derived: ${userDataDir})`);
 	const repository = model.repositories[0];
 	const jj = repository.jj;
-	const file = path.join(repository.root, 'conflict.txt');
+	const files = ['conflict.txt', 'conflict2.txt'].map(f => path.join(repository.root, f));
+	const writeAll = (text: string) => files.forEach(f => fs.writeFileSync(f, text));
 
 	await jj.new();
-	fs.writeFileSync(file, 'base\n'); await jj.commit('cbase');
-	fs.writeFileSync(file, 'one\n'); await jj.commit('cone');
-	fs.writeFileSync(file, 'two\n'); await jj.commit('ctwo');
+	writeAll('base\n'); await jj.commit('cbase');
+	writeAll('one\n'); await jj.commit('cone');
+	writeAll('two\n'); await jj.commit('ctwo');
 	const [cbase] = await jj.getCommits('description(exact:"cbase\n")');
 	const [ctwo] = await jj.getCommits('description(exact:"ctwo\n")');
 	await jj.rebase('source', [ctwo.changeId], 'onto', [cbase.changeId]);
-	// Resolve the jj way, in a new change on top: @ inherits the conflict without changing the
-	// file, so it is not in @'s diff, yet it must be listed under Conflicts.
+	// Resolve the jj way, in a new change on top: @ inherits the conflicts without changing the
+	// files, so they are not in @'s diff, yet they must be listed under Conflicts.
 	await jj.new([ctwo.changeId]);
 	await repository.refresh();
-	const conflict = await waitFor('conflict resource', () => model.scmView(repository).conflictsGroup.resourceStates[0] as Resource | undefined);
+	const conflicts = await waitFor('conflict resources', () => {
+		const states = model.scmView(repository).conflictsGroup.resourceStates as Resource[];
+		return states.length === 2 && states;
+	});
 
-	const resolving = commands.executeCommand('jj.resolve', conflict);
+	// A multi-selection in the SCM view: VS Code passes each selected resource as its own argument.
+	const resolving = commands.executeCommand('jj.resolve', ...conflicts);
 
 	// The merge editor's tab input (TabInputTextMerge) has base/input1/input2/result URIs.
+	// jj resolve opens one merge editor per file, the next once the previous one is completed.
 	type MergeInput = { base: Uri; input1: Uri; input2: Uri; result: Uri };
 	const isMerge = (input: unknown): input is MergeInput => !!input && typeof input === 'object' && 'result' in input && 'input1' in input;
-	const tab = await waitFor('merge editor tab', () => window.tabGroups.all.flatMap(g => g.tabs).find(t => isMerge(t.input)), 30000);
-	const result = (tab.input as MergeInput).result;
-	const doc = await workspace.openTextDocument(result);
-	// jj pre-fills the output with conflict markers; the merge editor then replaces them with its
-	// own starting result (base + non-conflicting changes). Edit only after that, as a user would.
-	await waitFor('merge editor to initialize the result', () => !doc.getText().includes('<<<<<<<'), 30000);
-	const edit = new WorkspaceEdit();
-	edit.replace(result, new Range(0, 0, doc.lineCount, 0), 'merged by test\n');
-	await workspace.applyEdit(edit);
-	await doc.save();
-	await window.tabGroups.close(tab);
+	for (let i = 0; i < files.length; i++) {
+		const tab = await waitFor(`merge editor tab ${i + 1}`, () => window.tabGroups.all.flatMap(g => g.tabs).find(t => isMerge(t.input)), 30000);
+		const result = (tab.input as MergeInput).result;
+		const doc = await workspace.openTextDocument(result);
+		// jj pre-fills the output with conflict markers; the merge editor then replaces them with its
+		// own starting result (base + non-conflicting changes). Edit only after that, as a user would.
+		await waitFor('merge editor to initialize the result', () => !doc.getText().includes('<<<<<<<'), 30000);
+		const edit = new WorkspaceEdit();
+		edit.replace(result, new Range(0, 0, doc.lineCount, 0), 'merged by test\n');
+		await workspace.applyEdit(edit);
+		await doc.save();
+		await window.tabGroups.close(tab);
+		await waitFor('merge editor tab closed', () => !window.tabGroups.all.flatMap(g => g.tabs).includes(tab));
+	}
 
 	await resolving;
-	await waitFor('conflict gone', () => model.scmView(repository).conflictsGroup.resourceStates.length === 0);
-	assert.equal(fs.readFileSync(file, 'utf8'), 'merged by test\n');
+	await waitFor('conflicts gone', () => model.scmView(repository).conflictsGroup.resourceStates.length === 0);
+	for (const file of files) {
+		assert.equal(fs.readFileSync(file, 'utf8'), 'merged by test\n');
+	}
 	assert.ok(!repository.workingCopy?.conflict);
 });
 
