@@ -139,6 +139,130 @@ test('resolve conflicts in the merge editor (code --wait --merge, via jj resolve
 	assert.ok(!repository.workingCopy?.conflict);
 });
 
+/**
+ * Commits `base`, then one child of it per side, each made by its function; ends with @ on a new
+ * merge of the sides. Returns the change ids of base and the sides.
+ */
+async function conflictedMerge(repository: TestApi['model']['repositories'][number], name: string, base: () => void, ...sides: (() => void)[]): Promise<{ base: string; sides: string[] }> {
+	const jj = repository.jj;
+	const changeId = async (description: string) => (await jj.getCommits(`description(exact:"${description}\n")`))[0].changeId;
+	await jj.new();
+	base(); await jj.commit(`${name} base`);
+	const baseId = await changeId(`${name} base`);
+	const ids: string[] = [];
+	for (const [i, side] of sides.entries()) {
+		await jj.new([baseId]);
+		side(); await jj.commit(`${name}${i + 1}`);
+		ids.push(await changeId(`${name}${i + 1}`));
+	}
+	await jj.new(ids);
+	await repository.refresh();
+	return { base: baseId, sides: ids };
+}
+
+test('resolve a selection of conflicts of each kind: keep a side of a deletion, edit 3-sided markers away; unconflicted files are skipped', async ({ model }) => {
+	const repository = model.repositories[0];
+	const root = repository.root;
+	const del = path.join(root, 'kinds-deleted.txt');
+	const three = path.join(root, 'kinds-three.txt');
+	const plain = path.join(root, 'kinds-plain.txt');
+	// side1 changes both files, side2 deletes one and changes the other, side3 changes only the
+	// other: a 2-sided deletion conflict (side3 kept the base) and a 3-sided text conflict.
+	await conflictedMerge(repository, 'kinds',
+		() => { fs.writeFileSync(del, 'base\n'); fs.writeFileSync(three, 'base\n'); },
+		() => { fs.writeFileSync(del, 'one\n'); fs.writeFileSync(three, 'one\n'); },
+		() => { fs.rmSync(del); fs.writeFileSync(three, 'two\n'); },
+		() => fs.writeFileSync(three, 'three\n'));
+	fs.writeFileSync(plain, 'not conflicted\n');
+	await repository.refresh();
+
+	const view = model.scmView(repository);
+	const resource = (file: string, states: readonly vscode.SourceControlResourceState[]) => states.find(r => r.resourceUri.fsPath === file) as Resource | undefined;
+	const [delR, threeR, plainR] = await waitFor('two conflicts and a changed file', () => {
+		const found = [resource(del, view.conflictsGroup.resourceStates), resource(three, view.conflictsGroup.resourceStates), resource(plain, view.workingCopyGroup.resourceStates)];
+		return found.every(r => r) && found as Resource[];
+	});
+	assert.equal(repository.conflicts.get(path.relative(root, del))?.sides.length, 2);
+	assert.equal(repository.conflicts.get(path.relative(root, three))?.sides.length, 3);
+
+	const originalPick = window.showQuickPick;
+	let offered: { labels: string[]; placeHolder?: string } | undefined;
+	(window as { showQuickPick: unknown }).showQuickPick = async (items: readonly vscode.QuickPickItem[], options?: vscode.QuickPickOptions) => {
+		offered = { labels: items.map(i => i.label), placeHolder: options?.placeHolder };
+		return items.find(i => i.label.includes('kinds1')); // the side that changed the file
+	};
+	try {
+		await commands.executeCommand('jj.resolve', delR, threeR, plainR);
+	} finally {
+		(window as { showQuickPick: unknown }).showQuickPick = originalPick;
+	}
+
+	// The deletion conflict: a quick pick of the two sides, named after their changes.
+	assert.ok(offered, 'a quick pick for the deletion conflict');
+	assert.equal(offered.labels.length, 2);
+	assert.ok(offered.labels.some(l => l.includes('kinds1')) && offered.labels.some(l => l.includes('kinds2')), `side labels: ${offered.labels}`);
+	assert.match(offered.placeHolder ?? '', /deleted/);
+	assert.equal(fs.readFileSync(del, 'utf8'), 'one\n');
+
+	// The 3-sided conflict: opened in an editor to resolve by hand; removing the markers resolves it.
+	const editor = await waitFor('the 3-sided file in an editor', () => window.visibleTextEditors.find(e => e.document.uri.fsPath === three));
+	assert.match(editor.document.getText(), /<<<<<<<|%%%%%%%|\+\+\+\+\+\+\+/);
+	const edit = new WorkspaceEdit();
+	edit.replace(editor.document.uri, new Range(0, 0, editor.document.lineCount, 0), 'resolved by hand\n');
+	await workspace.applyEdit(edit);
+	await editor.document.save();
+	await repository.refresh();
+
+	await waitFor('both conflicts resolved', () => view.conflictsGroup.resourceStates.length === 0 && !repository.workingCopy?.conflict);
+	assert.equal(fs.readFileSync(plain, 'utf8'), 'not conflicted\n', 'the unconflicted file is untouched');
+	assert.ok(resource(plain, view.workingCopyGroup.resourceStates), 'and still changed in @');
+	await commands.executeCommand('workbench.action.closeAllEditors');
+});
+
+test('closing the merge editor keeps the conflict; resolving a conflicted change starts a new change on it', async ({ model, changesView }) => {
+	const repository = model.repositories[0];
+	const file = path.join(repository.root, 'abandon.txt');
+	const { sides } = await conflictedMerge(repository, 'abandon',
+		() => fs.writeFileSync(file, 'base\n'), () => fs.writeFileSync(file, 'one\n'), () => fs.writeFileSync(file, 'two\n'));
+	const view = model.scmView(repository);
+	const conflict = await waitFor('conflict resource', () => view.conflictsGroup.resourceStates[0] as Resource | undefined);
+	const markers = fs.readFileSync(file, 'utf8');
+
+	const resolving = commands.executeCommand('jj.resolve', conflict);
+	type MergeInput = { result: Uri; input1: Uri };
+	const isMerge = (input: unknown): input is MergeInput => !!input && typeof input === 'object' && 'result' in input && 'input1' in input;
+	const tab = await waitFor('merge editor tab', () => window.tabGroups.all.flatMap(g => g.tabs).find(t => isMerge(t.input)), 30000);
+	// Close it as a user who changed their mind would: without saving the result.
+	const doc = await workspace.openTextDocument((tab.input as MergeInput).result);
+	await waitFor('merge editor to initialize the result', () => !doc.getText().includes('<<<<<<<'), 30000);
+	await commands.executeCommand('workbench.action.files.revert', doc.uri);
+	await window.tabGroups.close(tab);
+	await resolving;
+
+	await repository.refresh();
+	assert.ok(repository.workingCopy?.conflict, 'still conflicted');
+	assert.equal(view.conflictsGroup.resourceStates.length, 1);
+	assert.equal(fs.readFileSync(file, 'utf8'), markers, 'the file keeps its conflict markers');
+
+	// jj.change.resolve on the conflicted merge, once it is no longer @ (described, so jj keeps it
+	// when @ moves away): a new change on top of it.
+	await repository.jj.describe('@', 'abandon merge');
+	const [merge] = await repository.jj.getCommits('@');
+	await repository.jj.new([sides[0]]);
+	await repository.refresh();
+	const node = (await changesView.getChildren() as ChangeNode[]).find(n => n.commit.changeId === merge.changeId);
+	assert.ok(node, 'the conflicted merge is listed');
+	assert.ok(node.commit.conflict);
+	await commands.executeCommand('jj.change.resolve', node);
+	await waitFor('@ on the conflicted merge', () => repository.workingCopy?.parents?.length === 1 && repository.parents[0]?.changeId === merge.changeId);
+	assert.ok(repository.workingCopy?.conflict, 'the new change inherits the conflict');
+	await waitFor('conflict listed for the new change', () => view.conflictsGroup.resourceStates.length === 1);
+
+	// Leave a resolved working copy for the tests after this one.
+	await repository.jj.new([sides[0]]);
+	await repository.refresh();
+});
+
 test('move selected lines to the parent, then discard the rest from the editor', async ({ model }) => {
 	const repository = model.repositories[0];
 	const jj = repository.jj;
