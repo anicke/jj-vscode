@@ -359,8 +359,8 @@ export class CommandCenter implements Disposable {
 	}
 
 	@command('jj.openFile')
-	async openFile(resource: Resource, selection?: Resource[]): Promise<void> {
-		for (const r of selection ?? [resource]) {
+	async openFile(...resources: Resource[]): Promise<void> {
+		for (const r of resources) {
 			if (r.change.status !== 'removed') {
 				await commands.executeCommand('vscode.open', r.resourceUri);
 			}
@@ -368,8 +368,7 @@ export class CommandCenter implements Disposable {
 	}
 
 	@command('jj.restore')
-	async restore(resource: Resource, selection?: Resource[]): Promise<void> {
-		const resources = selection ?? [resource];
+	async restore(...resources: Resource[]): Promise<void> {
 		await this.restoreResources(resources[0].repository, resources[0].group === 'parent' ? '@-' : '@', resources);
 	}
 
@@ -392,8 +391,8 @@ export class CommandCenter implements Disposable {
 	}
 
 	@command('jj.squash')
-	async squash(resource: Resource, selection?: Resource[]): Promise<void> {
-		const { repository, resources } = selected(resource, selection);
+	async squash(...resources: Resource[]): Promise<void> {
+		const repository = resources[0].repository;
 		await this.ui.mutate(repository, l10n.t('Moving to parent…'), jj => jj.squash('@', '@-', paths(resources)), l10n.t('Moved {0} file(s) into the parent change.', resources.length));
 	}
 
@@ -403,8 +402,8 @@ export class CommandCenter implements Disposable {
 	}
 
 	@command('jj.unsquash')
-	async unsquash(resource: Resource, selection?: Resource[]): Promise<void> {
-		const { repository, resources } = selected(resource, selection);
+	async unsquash(...resources: Resource[]): Promise<void> {
+		const repository = resources[0].repository;
 		await this.ui.mutate(repository, l10n.t('Moving to working copy…'), jj => jj.squash('@-', '@', paths(resources)), l10n.t('Moved {0} file(s) into the working copy.', resources.length));
 	}
 
@@ -834,8 +833,8 @@ export class CommandCenter implements Disposable {
 	 * by editing the conflict markers, a symlink or directory on disk.
 	 */
 	@command('jj.resolve')
-	async resolve(resource: Resource, selection?: Resource[]): Promise<void> {
-		const resources = (selection ?? [resource]).filter(r => r.change.conflict);
+	async resolve(...selection: Resource[]): Promise<void> {
+		const resources = selection.filter(r => r.change.conflict);
 		if (resources.length === 0) {
 			return;
 		}
@@ -1043,12 +1042,6 @@ export class CommandCenter implements Disposable {
 	dispose(): void {
 		this.disposables.forEach(d => d.dispose());
 	}
-}
-
-/** A resource command's targets: the selection if given, else the clicked resource. */
-function selected(resource: Resource, selection?: Resource[]): { repository: Repository; resources: Resource[] } {
-	const resources = selection ?? [resource];
-	return { repository: resources[0].repository, resources };
 }
 
 /** A diff when both sides exist, else just open the side that does (added / deleted files). */
