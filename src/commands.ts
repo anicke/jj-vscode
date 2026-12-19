@@ -912,7 +912,7 @@ export class CommandCenter implements Disposable {
 	private async resolveOnDisk(resource: Resource): Promise<void> {
 		const name = path.basename(resource.change.path);
 		await commands.executeCommand('revealInExplorer', resource.resourceUri);
-		void window.showInformationMessage(l10n.t('{0} has a conflict involving a symlink, directory or submodule, which jj can\'t merge. Make {0} on disk what it should be (replace it, or delete it); jj records that as the resolution.', name));
+		void window.showInformationMessage(l10n.t('{0} has a conflict involving a symlink, directory or submodule, which jj can\'t merge. On disk, {0} is a placeholder describing the conflict; jj ignores edits to it. Delete it, which jj records as the resolution, then create {0} as it should be, if it should exist.', name));
 	}
 
 	/**

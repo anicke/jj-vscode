@@ -219,6 +219,67 @@ test('resolve a selection of conflicts of each kind: keep a side of a deletion, 
 	await commands.executeCommand('workbench.action.closeAllEditors');
 });
 
+test('resolve a binary conflict by keeping a side, and a file/directory conflict on disk', async ({ model }) => {
+	const repository = model.repositories[0];
+	const root = repository.root;
+	const binary = path.join(root, 'ondisk.bin');
+	const entry = path.join(root, 'ondisk-entry');
+	// side1 makes the entry a directory, side2 changes it as a file; both change the binary file.
+	await conflictedMerge(repository, 'ondisk',
+		() => { fs.writeFileSync(binary, 'base\0'); fs.writeFileSync(entry, 'base\n'); },
+		() => { fs.writeFileSync(binary, 'one\0'); fs.rmSync(entry); fs.mkdirSync(entry); fs.writeFileSync(path.join(entry, 'inner.txt'), 'one\n'); },
+		() => { fs.writeFileSync(binary, 'two\0'); fs.writeFileSync(entry, 'two\n'); });
+
+	const view = model.scmView(repository);
+	const resource = (file: string) => view.conflictsGroup.resourceStates.find(r => r.resourceUri.fsPath === file) as Resource | undefined;
+	const [binaryR, entryR] = await waitFor('binary and file/directory conflicts', () => {
+		const found = [resource(binary), resource(entry)];
+		return found.every(r => r) && found as Resource[];
+	});
+
+	const originalPick = window.showQuickPick;
+	const originalInfo = window.showInformationMessage;
+	let offered: vscode.QuickPickItem[] | undefined;
+	const messages: string[] = [];
+	(window as { showQuickPick: unknown }).showQuickPick = async (items: readonly vscode.QuickPickItem[]) => {
+		offered = [...items];
+		return items[1];
+	};
+	(window as { showInformationMessage: unknown }).showInformationMessage = async (message: string) => { messages.push(message); return undefined; };
+	try {
+		await commands.executeCommand('jj.resolve', binaryR, entryR);
+	} finally {
+		(window as { showQuickPick: unknown }).showQuickPick = originalPick;
+		(window as { showInformationMessage: unknown }).showInformationMessage = originalInfo;
+	}
+
+	// The binary file can't be merged: a quick pick of its two sides, marked as binary.
+	assert.ok(offered, 'a quick pick for the binary conflict');
+	assert.equal(offered.length, 2);
+	assert.ok(offered.every(i => i.description === 'binary file'), `descriptions: ${offered.map(i => i.description)}`);
+	const kept = fs.readFileSync(binary, 'utf8');
+	assert.ok(kept === 'one\0' || kept === 'two\0', `kept one side as it is: ${JSON.stringify(kept)}`);
+	await waitFor('binary conflict resolved', () => !resource(binary));
+
+	// The file/directory conflict: no merge, just what to do on disk, which jj records.
+	assert.ok(messages.some(m => m.includes('ondisk-entry') && m.includes('directory') && m.includes('Delete')), `messages: ${messages}`);
+	// jj wrote a placeholder file describing the conflict, and ignores edits to it.
+	assert.ok(fs.statSync(entry).isFile());
+	fs.writeFileSync(entry, 'edited in place\n');
+	await repository.refresh();
+	assert.ok(resource(entry), 'editing the placeholder does not resolve it');
+	// Deleting it does (the snapshot records the deletion); then the path can be made anew.
+	fs.rmSync(entry);
+	await repository.refresh();
+	await waitFor('file/directory conflict resolved', () => view.conflictsGroup.resourceStates.length === 0 && !repository.workingCopy?.conflict);
+	fs.mkdirSync(entry);
+	fs.writeFileSync(path.join(entry, 'inner.txt'), 'kept the directory\n');
+	await repository.refresh();
+	assert.ok(!repository.workingCopy?.conflict);
+	const changed = (await repository.jj.getChanges((await repository.jj.getWorkingCopy()).commitId)).map(c => c.path);
+	assert.ok(changed.includes('ondisk-entry/inner.txt'), `@ has the new directory's file: ${changed}`);
+});
+
 test('closing the merge editor keeps the conflict; resolving a conflicted change starts a new change on it', async ({ model, changesView }) => {
 	const repository = model.repositories[0];
 	const file = path.join(repository.root, 'abandon.txt');

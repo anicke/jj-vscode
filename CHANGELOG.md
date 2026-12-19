@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Conflicts**: resolving several selected conflicted files at once no longer fails with
+  "filter is not a function". *Open File*, *Discard Changes*, *Move to Parent* and *Move to Working Copy* also
+  act on every selected file again instead of failing or misreading the selection.
+- The message for a conflict involving a symlink or directory now says to delete jj's
+  placeholder file and then create the path; jj ignores edits made to the placeholder in place.
+
 ## 0.4.1
 
 (0.4.0 was tagged but not published; its changes are all here.)

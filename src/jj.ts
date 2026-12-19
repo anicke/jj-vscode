@@ -384,8 +384,9 @@ export function parseResolveList(stdout: string): JjConflict[] {
  *   regular files to a merge tool);
  * - `pickSide`: two sides that are a binary file or a deletion: keep one of them;
  * - `markers`: 3 or more sides of files: edit the conflict markers jj wrote into the file;
- * - `onDisk`: a symlink, directory or submodule is involved, which jj cannot resolve: make the
- *   path on disk what it should be, and jj records that.
+ * - `onDisk`: a symlink, directory or submodule is involved, which jj cannot resolve: jj writes a
+ *   placeholder file describing the conflict and ignores edits to it; deleting it resolves the
+ *   conflict, after which the path can be created as it should be.
  */
 export type ConflictKind = 'merge' | 'pickSide' | 'markers' | 'onDisk';
 

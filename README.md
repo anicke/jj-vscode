@@ -117,8 +117,9 @@ Click a conflicted file under **Conflicts** to resolve it:
 - **A binary file, or one side deleted the file**: pick the side to keep.
 - **Three or more sides** (e.g. a merge of three changes): the file opens with jj's conflict
   markers. Edit them into the result; jj marks the file resolved once they are gone.
-- **A symlink, directory or submodule** is involved: make the path on disk what it should be;
-  jj records that.
+- **A symlink, directory or submodule** is involved: jj writes a placeholder file describing
+  the conflict and ignores edits to it. Delete it, which jj records as the resolution, then
+  create the path as it should be.
 
 *Resolve by Keeping One Side…* in a file's menu takes one side as it is, for any two-sided
 conflict. Conflicts the working copy inherits (a conflicted merge, or a new change on a
